@@ -1,0 +1,17 @@
+@'
+# Project Rules — AI Job Search & Resume Intelligence Platform
+
+1. Primary Reference: Always read `docs/IMPLEMENTATION_SPEC.md` before scaffolding, editing models, or adding endpoints.
+2. Milestone Discipline: Implement strictly ONE milestone at a time. Never generate code for future milestones ahead of approval.
+3. Database Integrity:
+   - Always enable `PRAGMA foreign_keys=ON` on SQLite connections.
+   - Always configure Alembic with `render_as_batch=True` for SQLite compatibility.
+   - Auto-create `./data/database` directory if missing before initializing the engine.
+   - `JobImport.job_id` MUST remain nullable until import confirmation.
+   - `ProfileJobEvaluation` MUST enforce `UNIQUE(profile_id, job_id)`.
+4. AI & Security:
+   - Use `from google import genai` only (never `google-generativeai`).
+   - Never hardcode Gemini model IDs or store API keys in `.env` or source code (use OS keyring).
+   - Keep business logic in `services/`, never inside FastAPI route handlers.
+5. Completion Gate: Run `pytest` and provide a full milestone report before finishing any task.
+'@ | Set-Content -Path ".cursorrules" -Encoding UTF8

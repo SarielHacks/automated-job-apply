@@ -1,0 +1,47 @@
+"""Pytest fixtures.
+
+DATABASE_PATH is set before the application engine is imported so tests never
+open the repository database under ./data/database.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from collections.abc import AsyncGenerator, Generator
+from pathlib import Path
+
+_TEST_DB = Path(tempfile.mkdtemp(prefix="job_assistant_")) / "database" / "test.db"
+_TEST_DB.parent.mkdir(parents=True, exist_ok=True)
+os.environ["DATABASE_PATH"] = str(_TEST_DB)
+
+import httpx
+import pytest
+from sqlalchemy.orm import Session
+
+from app.database import SessionLocal, engine, get_db
+from app.main import app
+from app.models import Base
+
+
+@pytest.fixture
+def db() -> Generator[Session, None, None]:
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture
+async def client(db: Session) -> AsyncGenerator[httpx.AsyncClient, None]:
+    def override_get_db() -> Generator[Session, None, None]:
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as test_client:
+        yield test_client
+    app.dependency_overrides.clear()

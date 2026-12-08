@@ -1,0 +1,30 @@
+"""Runtime configuration.
+
+Database files live at the repository root (`./data/database`), resolved from
+this file so the path does not depend on the process working directory.
+Gemini model identifiers and API keys are not configured here.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+# backend/app/config.py -> repository root
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = PROJECT_ROOT / "data"
+DATABASE_DIR = DATA_DIR / "database"
+DEFAULT_DATABASE_PATH = DATABASE_DIR / "application.db"
+
+
+def resolve_database_path() -> Path:
+    """Return the SQLite file path and ensure its parent directory exists."""
+    override = os.environ.get("DATABASE_PATH")
+    path = Path(override) if override else DEFAULT_DATABASE_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def build_database_url(path: Path | None = None) -> str:
+    database_path = (path or resolve_database_path()).resolve()
+    return "sqlite:///" + database_path.as_posix()
