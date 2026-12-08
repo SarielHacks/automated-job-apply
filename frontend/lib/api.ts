@@ -169,3 +169,96 @@ export function saveGeminiKey(api_key: string): Promise<GeminiStatus> {
 export function deleteGeminiKey(): Promise<GeminiStatus> {
   return request<GeminiStatus>("/settings/gemini-key", { method: "DELETE" });
 }
+
+export type ConfirmImportPayload = {
+  force_create_new?: boolean;
+  use_existing_job_id?: string | null;
+  profile_id?: string | null;
+};
+
+export type ConfirmImportResult = {
+  confirmed: boolean;
+  duplicate_detected?: boolean;
+  match_type?: string;
+  match_score?: number;
+  match_detail?: string;
+  import_id?: string;
+  selected_profile_id?: string;
+  existing_job?: {
+    id: string;
+    company_name: string;
+    job_title: string;
+    location?: string | null;
+    canonical_url?: string | null;
+  };
+  existing_evaluation?: { id: string; match_score: number; eligibility_status: string } | null;
+  existing_application?: { id: string; application_status: string } | null;
+  job?: { id: string; company_name: string; job_title: string };
+  evaluation?: { id: string; profile_id: string; job_id: string; match_score: number; created?: boolean };
+};
+
+export function confirmImport(
+  importId: string,
+  payload: ConfirmImportPayload = {},
+): Promise<ConfirmImportResult> {
+  return request<ConfirmImportResult>(`/imports/${importId}/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export type JobPosting = {
+  id: string;
+  source_job_id: string | null;
+  canonical_url: string | null;
+  company_name: string;
+  job_title: string;
+  location: string | null;
+  required_skills: string[];
+  preferred_skills: string[];
+  employment_type: string | null;
+  job_description: string | null;
+  evaluation_count: number;
+  created_at: string;
+};
+
+export type Evaluation = {
+  id: string;
+  profile_id: string;
+  job_id: string;
+  match_score: number;
+  match_reason: string;
+  matched_skills: string[];
+  missing_skills: string[];
+  eligibility_status: string;
+  priority_score: number;
+  evaluation_status: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export function listJobs(): Promise<JobPosting[]> {
+  return request<JobPosting[]>("/jobs");
+}
+
+export function getJob(jobId: string): Promise<JobPosting> {
+  return request<JobPosting>(`/jobs/${jobId}`);
+}
+
+export function listJobEvaluations(jobId: string): Promise<Evaluation[]> {
+  return request<Evaluation[]>(`/jobs/${jobId}/evaluations`);
+}
+
+export function evaluateJobForProfile(jobId: string, profileId: string): Promise<Evaluation> {
+  return request<Evaluation>(`/jobs/${jobId}/evaluate/${profileId}`, { method: "POST" });
+}
+
+export function tailorResumeForEvaluation(
+  evaluationId: string,
+): Promise<{ evaluation: Evaluation; resume: ResumeVersion }> {
+  return request<{ evaluation: Evaluation; resume: ResumeVersion }>(
+    `/evaluations/${evaluationId}/tailor-resume`,
+    { method: "POST" },
+  );
+}

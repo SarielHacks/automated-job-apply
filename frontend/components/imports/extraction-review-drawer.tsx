@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { listProfiles, reviewImport } from "@/lib/api";
+import {
+  confirmImport,
+  type ConfirmImportResult,
+  listProfiles,
+  reviewImport,
+} from "@/lib/api";
 import type { JobExtraction, JobImport, JobImportReviewUpdate } from "@/types/import";
 import type { Profile } from "@/types/resume";
 
@@ -10,6 +15,7 @@ type Props = {
   jobImport: JobImport | null;
   onClose: () => void;
   onSaved: (updated: JobImport) => void;
+  onConfirmed?: (result: ConfirmImportResult) => void;
 };
 
 function asExtraction(value: JobImport["extraction_result"]): JobExtraction | null {
@@ -28,13 +34,15 @@ function csvToList(value: string): string[] {
     .filter(Boolean);
 }
 
-export function ExtractionReviewDrawer({ open, jobImport, onClose, onSaved }: Props) {
+export function ExtractionReviewDrawer({ open, jobImport, onClose, onSaved, onConfirmed }: Props) {
   const extraction = useMemo(() => asExtraction(jobImport?.extraction_result ?? null), [jobImport]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [draft, setDraft] = useState<JobImportReviewUpdate | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [evidenceOpen, setEvidenceOpen] = useState(true);
+  const [duplicate, setDuplicate] = useState<ConfirmImportResult | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -79,6 +87,8 @@ export function ExtractionReviewDrawer({ open, jobImport, onClose, onSaved }: Pr
         corrections?.selected_profile_id ?? recommendation?.recommended_profile_id ?? null,
     });
     setError(null);
+    setDuplicate(null);
+    setMessage(null);
   }, [open, jobImport, extraction]);
 
   if (!open || !jobImport || !extraction || !draft) return null;
@@ -107,9 +117,39 @@ export function ExtractionReviewDrawer({ open, jobImport, onClose, onSaved }: Pr
     try {
       const updated = await reviewImport(jobImport.id, draft);
       onSaved(updated);
-      onClose();
+      setMessage("Reviewed data saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save review");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runConfirm(options: {
+    force_create_new?: boolean;
+    use_existing_job_id?: string;
+  } = {}) {
+    if (!jobImport || !draft) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      // Persist latest edits before confirm.
+      await reviewImport(jobImport.id, draft);
+      const result = await confirmImport(jobImport.id, {
+        profile_id: draft.selected_profile_id,
+        force_create_new: options.force_create_new ?? false,
+        use_existing_job_id: options.use_existing_job_id,
+      });
+      if (!result.confirmed && result.duplicate_detected) {
+        setDuplicate(result);
+        return;
+      }
+      setDuplicate(null);
+      setMessage(`Confirmed job ${result.job?.job_title ?? ""} at ${result.job?.company_name ?? ""}.`);
+      onConfirmed?.(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Confirm failed");
     } finally {
       setBusy(false);
     }
@@ -149,6 +189,51 @@ export function ExtractionReviewDrawer({ open, jobImport, onClose, onSaved }: Pr
 
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {error ? <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+          {message ? <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{message}</p> : null}
+
+          {duplicate?.duplicate_detected ? (
+            <div className="space-y-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-3">
+              <h3 className="text-sm font-semibold text-amber-950">Duplicate job detected</h3>
+              <p className="text-sm text-amber-900">
+                {duplicate.match_detail || "An existing canonical JobPosting looks like the same role."}
+              </p>
+              <p className="text-xs text-amber-900">
+                Existing: {duplicate.existing_job?.job_title} @ {duplicate.existing_job?.company_name}
+                {duplicate.existing_evaluation
+                  ? ` · evaluation ${duplicate.existing_evaluation.match_score}`
+                  : ""}
+                {duplicate.existing_application
+                  ? ` · application ${duplicate.existing_application.application_status}`
+                  : ""}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href={`/jobs?jobId=${duplicate.existing_job?.id ?? ""}`}
+                  className="rounded-md border border-amber-400 bg-white px-2 py-1 text-xs"
+                >
+                  View Existing Record
+                </a>
+                <button
+                  type="button"
+                  className="rounded-md bg-zinc-900 px-2 py-1 text-xs text-white"
+                  disabled={busy || !duplicate.existing_job?.id}
+                  onClick={() =>
+                    void runConfirm({ use_existing_job_id: duplicate.existing_job?.id })
+                  }
+                >
+                  Use Existing Job
+                </button>
+                <button
+                  type="button"
+                  className="rounded-md border border-amber-500 px-2 py-1 text-xs"
+                  disabled={busy}
+                  onClick={() => void runConfirm({ force_create_new: true })}
+                >
+                  Import Anyway
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {(extraction.conflicts_detected || []).length ? (
             <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-3">
@@ -301,22 +386,30 @@ export function ExtractionReviewDrawer({ open, jobImport, onClose, onSaved }: Pr
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-zinc-200 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-200 px-5 py-4">
           <button
             type="button"
             onClick={onClose}
             className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm"
             disabled={busy}
           >
-            Cancel
+            Close
           </button>
           <button
             type="button"
             onClick={() => void onSave()}
-            className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+            className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm disabled:opacity-50"
             disabled={busy}
           >
             {busy ? "Saving…" : "Save Reviewed Data"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void runConfirm()}
+            className="rounded-md bg-emerald-700 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+            disabled={busy || !draft.selected_profile_id}
+          >
+            Confirm Import
           </button>
         </div>
       </div>

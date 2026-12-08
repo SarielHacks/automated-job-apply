@@ -537,48 +537,45 @@ def _load_processed_images(import_id: str) -> list[tuple[bytes, str]]:
     return images
 
 
-def _basic_fetch_url_text(url: str) -> str:
-    """
-    Placeholder/basic page text fetch for Milestone 1E.
-
-    Full SSRF-safe 3-tier ATS/Playwright connectors arrive in Milestone 1F.
-    """
+def _strip_html_to_text(html: str) -> str:
     import re
-    from urllib.parse import urlparse
 
-    import httpx
-
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"}:
-        raise ImportServiceError("Only http and https URLs can be fetched.")
-    host = (parsed.hostname or "").lower()
-    if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
-        raise ImportServiceError("Refusing to fetch localhost/loopback URLs.")
-
-    try:
-        response = httpx.get(
-            url,
-            follow_redirects=True,
-            timeout=15.0,
-            headers={"User-Agent": "job-assistant-local/1E"},
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise ImportServiceError(f"Unable to fetch URL content: {exc}") from exc
-
-    if response.status_code in {401, 403, 429}:
-        raise ImportServiceError(
-            f"URL fetch blocked with HTTP {response.status_code}. "
-            "Use screenshot upload or paste text instead (full connectors arrive in 1F)."
-        )
-    if response.status_code >= 400:
-        raise ImportServiceError(f"URL fetch failed with HTTP {response.status_code}.")
-
-    text = response.text or ""
-    text = re.sub(r"(?is)<script[^>]*>.*?</script>", " ", text)
-    text = re.sub(r"(?is)<style[^>]*>.*?</style>", " ", text)
+    text = html or ""
+    text = re.sub(r"(?is)<(script|style|nav|footer|header)[^>]*>.*?</\1>", " ", text)
     text = re.sub(r"(?is)<[^>]+>", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text[:50_000]
+
+
+def _playwright_fetch_page_text(url: str) -> str:
+    """Tier 2: headless Playwright render with SSRF-validated URL."""
+    from app.utils.url_security import validate_url_safety
+
+    validate_url_safety(url)
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:  # pragma: no cover
+        raise ImportServiceError("Playwright is not installed for Tier-2 URL rendering.") from exc
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.goto(url, wait_until="domcontentloaded", timeout=20000)
+                # Semantic content wait — networkidle optional only.
+                for selector in ("main", "article", "[role='main']", "body"):
+                    try:
+                        page.wait_for_selector(selector, timeout=3000)
+                        break
+                    except Exception:  # noqa: BLE001
+                        continue
+                html = page.content()
+            finally:
+                browser.close()
+    except Exception as exc:  # noqa: BLE001
+        raise ImportServiceError(f"Playwright URL rendering failed: {exc}") from exc
+    return _strip_html_to_text(html)
 
 
 def extract_images(db: Session, import_id: str) -> JobImport:
@@ -627,7 +624,20 @@ def extract_text(db: Session, import_id: str) -> JobImport:
 
 
 def extract_url(db: Session, import_id: str) -> JobImport:
+    """
+    Three-tier URL extraction:
+      Tier 1 ATS connectors → Tier 2 Playwright → Tier 3 manual fallback status.
+    """
     from app.ai.gemini_client import GeminiClientError, extract_from_url_text
+    from app.ai.schemas.job_extraction import JobExtraction
+    from app.connectors import detect_connector
+    from app.utils.url_security import (
+        ManualFallbackRequiredError,
+        UnsafeUrlError,
+        UrlFetchTimeoutError,
+        safe_http_get,
+        validate_url_safety,
+    )
 
     job_import = get_import(db, import_id)
     if job_import.review_status == "abandoned":
@@ -636,16 +646,83 @@ def extract_url(db: Session, import_id: str) -> JobImport:
         raise ImportServiceError("No source URL is attached to this import.")
 
     profiles = _active_profile_summaries(db)
+    url = job_import.source_url
+    meta = _read_meta(import_id)
+
     try:
-        page_text = _basic_fetch_url_text(job_import.source_url)
-        extraction = extract_from_url_text(job_import.source_url, page_text, profiles)
-        return _persist_extraction_success(db, job_import, extraction)
-    except ImportServiceError as exc:
+        validate_url_safety(url)
+        connector = detect_connector(url)
+        if connector is not None:
+            # Tier 1 — known ATS public APIs
+            payload = connector.fetch(url)
+            extraction = JobExtraction.model_validate(payload.to_extraction_dict())
+            # Attach connector metadata into raw extraction for confirm/dedupe.
+            raw = extraction.model_dump()
+            raw["source_job_id"] = payload.source_job_id
+            raw["canonical_url"] = payload.canonical_url
+            raw["application_url"] = payload.application_url or raw.get("application_url")
+            extraction = JobExtraction.model_validate(
+                {k: v for k, v in raw.items() if k in JobExtraction.model_fields}
+            )
+            # Persist extended metadata alongside schema fields.
+            persisted = _persist_extraction_success(db, job_import, extraction)
+            result = dict(persisted.extraction_result or {})
+            result["source_job_id"] = payload.source_job_id
+            result["canonical_url"] = payload.canonical_url
+            result["ingestion_tier"] = "ats_connector"
+            result["connector"] = connector.name
+            persisted.extraction_result = result
+            db.commit()
+            db.refresh(persisted)
+            return persisted
+
+        # Tier 2 — SSRF-safe GET first; on HTML pages use Playwright render.
+        response = safe_http_get(url)
+        if response.status_code in {401, 403, 429}:
+            raise ManualFallbackRequiredError(
+                f"URL fetch blocked with HTTP {response.status_code}.",
+                status_code=response.status_code,
+            )
+        content_type = (response.headers.get("content-type") or "").lower()
+        if "html" in content_type or not response.text.strip():
+            page_text = _playwright_fetch_page_text(url)
+        else:
+            page_text = _strip_html_to_text(response.text)
+        if not page_text.strip():
+            raise ManualFallbackRequiredError("No extractable page text. Use screenshot or paste text.")
+
+        extraction = extract_from_url_text(url, page_text, profiles)
+        persisted = _persist_extraction_success(db, job_import, extraction)
+        result = dict(persisted.extraction_result or {})
+        result["canonical_url"] = url
+        result["ingestion_tier"] = "playwright"
+        persisted.extraction_result = result
+        db.commit()
+        db.refresh(persisted)
+        return persisted
+    except ManualFallbackRequiredError as exc:
+        meta["manual_fallback_required"] = True
+        meta["manual_fallback_reason"] = exc.reason
+        meta["extraction_error"] = exc.reason
+        _write_meta(import_id, meta)
+        job_import.extraction_status = "failed"
+        db.commit()
+        db.refresh(job_import)
+        raise ImportServiceError(
+            f"manual_fallback_required: {exc.reason}"
+        ) from exc
+    except UrlFetchTimeoutError as exc:
         _persist_extraction_failure(db, job_import, str(exc))
-        raise
+        raise ImportServiceError(str(exc)) from exc
+    except UnsafeUrlError as exc:
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise ImportServiceError(str(exc)) from exc
     except GeminiClientError as exc:
         _persist_extraction_failure(db, job_import, str(exc))
         raise ImportServiceError(str(exc)) from exc
+    except ImportServiceError as exc:
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise
     except Exception as exc:  # noqa: BLE001
         _persist_extraction_failure(db, job_import, str(exc))
         raise ImportServiceError(f"Extraction failed: {exc}") from exc
@@ -689,9 +766,154 @@ def save_review(db: Session, import_id: str, payload: Any) -> JobImport:
     db.commit()
     db.refresh(job_import)
 
-    # Milestone 1E never creates or links JobPosting rows.
+    # Review alone never creates or links JobPosting rows (confirm does).
     if job_import.job_id != before_job_id:
         raise ImportServiceError("Review must not alter job_id.")
-    _ = JobPosting  # imported for explicit non-creation guarantee in tests
+    _ = JobPosting
     return job_import
+
+
+def _resolved_job_fields(job_import: JobImport) -> dict[str, Any]:
+    """Merge extraction_result with user_corrections for confirm."""
+    base = dict(job_import.extraction_result or {})
+    meta = _read_meta(job_import.id)
+    corrections = meta.get("user_corrections") or {}
+    if isinstance(corrections, dict):
+        for key, value in corrections.items():
+            if key == "selected_profile_id":
+                continue
+            base[key] = value
+    if not base.get("canonical_url"):
+        base["canonical_url"] = base.get("application_url") or job_import.source_url
+    return base
+
+
+def confirm_import(
+    db: Session,
+    import_id: str,
+    *,
+    force_create_new: bool = False,
+    use_existing_job_id: str | None = None,
+    profile_id: str | None = None,
+) -> dict[str, Any]:
+    """
+    Transactional confirm: link/create JobPosting + ProfileJobEvaluation.
+
+    When a duplicate is found and neither force_create_new nor use_existing_job_id
+    is provided, returns structured duplicate warning metadata (no DB mutation).
+    """
+    from app.models.base import utcnow
+    from app.models.profile import CandidateProfile
+    from app.services import duplicate_service, evaluation_service, job_service
+
+    job_import = get_import(db, import_id)
+    if job_import.review_status == "abandoned":
+        raise ImportServiceError("Cannot confirm an abandoned import.")
+    if not job_import.extraction_result and not _read_meta(import_id).get("user_corrections"):
+        raise ImportServiceError("Import has no extraction/review data to confirm.")
+
+    meta = _read_meta(import_id)
+    corrections = meta.get("user_corrections") or {}
+    selected_profile_id = profile_id or (
+        corrections.get("selected_profile_id") if isinstance(corrections, dict) else None
+    )
+    if not selected_profile_id:
+        selected_profile_id = (job_import.profile_recommendation or {}).get("recommended_profile_id")
+    if not selected_profile_id:
+        raise ImportServiceError("selected_profile_id is required to confirm an import.")
+    profile = db.get(CandidateProfile, selected_profile_id)
+    if profile is None or not profile.is_active:
+        raise ImportServiceError("selected_profile_id must reference an active candidate profile.")
+
+    fields = _resolved_job_fields(job_import)
+    company = fields.get("company_name") or "Unknown Company"
+    title = fields.get("job_title") or "Unknown Role"
+
+    if use_existing_job_id:
+        job = job_service.get_job(db, use_existing_job_id)
+    else:
+        match = None
+        if not force_create_new:
+            match = duplicate_service.find_global_duplicate(
+                db,
+                company_name=company,
+                job_title=title,
+                location=fields.get("location"),
+                canonical_url=fields.get("canonical_url") or fields.get("application_url"),
+                source_job_id=fields.get("source_job_id"),
+            )
+        if match is not None and not force_create_new:
+            profile_state = duplicate_service.find_profile_duplicate_state(
+                db, profile_id=selected_profile_id, job_id=match.job.id
+            )
+            warning = duplicate_service.duplicate_warning_payload(match, profile_state)
+            warning["import_id"] = import_id
+            warning["selected_profile_id"] = selected_profile_id
+            warning["confirmed"] = False
+            return warning
+
+        job = job_service.create_job_posting(
+            db,
+            company_name=company,
+            job_title=title,
+            location=fields.get("location"),
+            experience_required=fields.get("experience_required"),
+            required_skills=list(fields.get("required_skills") or []),
+            preferred_skills=list(fields.get("preferred_skills") or []),
+            education=fields.get("education"),
+            salary_range=fields.get("salary_range"),
+            employment_type=fields.get("employment_type"),
+            job_description=fields.get("job_description"),
+            recruiter_email=fields.get("recruiter_email"),
+            posting_date=fields.get("posting_date"),
+            canonical_url=fields.get("canonical_url") or fields.get("application_url"),
+            source_job_id=fields.get("source_job_id"),
+        )
+
+    evaluation, created = evaluation_service.create_or_get_evaluation(
+        db, profile_id=selected_profile_id, job_id=job.id
+    )
+    profile_state = duplicate_service.find_profile_duplicate_state(
+        db, profile_id=selected_profile_id, job_id=job.id
+    )
+
+    job_import.job_id = job.id
+    job_import.review_status = "confirmed"
+    job_import.confirmed_at = utcnow()
+    db.commit()
+    db.refresh(job_import)
+
+    return {
+        "confirmed": True,
+        "duplicate_detected": False,
+        "import": to_import_read(job_import).model_dump(mode="json"),
+        "job": {
+            "id": job.id,
+            "company_name": job.company_name,
+            "job_title": job.job_title,
+            "location": job.location,
+            "canonical_url": job.canonical_url,
+            "source_job_id": job.source_job_id,
+        },
+        "evaluation": {
+            "id": evaluation.id,
+            "profile_id": evaluation.profile_id,
+            "job_id": evaluation.job_id,
+            "match_score": evaluation.match_score,
+            "match_reason": evaluation.match_reason,
+            "matched_skills": evaluation.matched_skills,
+            "missing_skills": evaluation.missing_skills,
+            "eligibility_status": evaluation.eligibility_status,
+            "priority_score": evaluation.priority_score,
+            "created": created,
+        },
+        "existing_application": (
+            {
+                "id": profile_state.application.id,
+                "application_status": profile_state.application.application_status,
+            }
+            if profile_state.application
+            else None
+        ),
+    }
 

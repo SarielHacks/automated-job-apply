@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.schemas.job import JobImportConfirmRequest
 from app.schemas.job_import import (
     JobImportCreate,
     JobImportRead,
@@ -15,6 +16,7 @@ from app.schemas.job_import import (
 )
 from app.services import import_service
 from app.services.import_service import ImportNotFoundError, ImportServiceError
+from app.services.job_service import JobNotFoundError
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 
@@ -136,6 +138,28 @@ def review_import(
     except (ImportNotFoundError, ImportServiceError) as exc:
         raise _http_for_service(exc) from exc
     return import_service.to_import_read(job_import)
+
+
+@router.post("/{import_id}/confirm")
+def confirm_job_import(
+    import_id: str,
+    payload: JobImportConfirmRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return import_service.confirm_import(
+            db,
+            import_id,
+            force_create_new=payload.force_create_new,
+            use_existing_job_id=payload.use_existing_job_id,
+            profile_id=payload.profile_id,
+        )
+    except ImportNotFoundError as exc:
+        raise _http_for_service(exc) from exc
+    except JobNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ImportServiceError as exc:
+        raise _http_for_service(exc) from exc
 
 
 @router.delete("/{import_id}", response_model=JobImportRead)

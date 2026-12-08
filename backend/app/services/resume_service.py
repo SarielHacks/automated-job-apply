@@ -851,3 +851,95 @@ def create_optimized_resume(db: Session, resume_id: str) -> tuple[ResumeVersion,
 
     return source, optimized, changes
 
+
+def tailor_resume_for_job(
+    db: Session,
+    *,
+    profile_id: str,
+    job_id: str,
+    source_resume_id: str | None = None,
+) -> ResumeVersion:
+    """
+    Create a job-specific ResumeVersion + PDF from verified source facts only.
+
+    Never fabricates employers, dates, skills, or certifications.
+    """
+    from app.models.job import JobPosting
+    from app.services.pdf_service import write_optimized_pdf
+
+    profile = _ensure_profile(db, profile_id)
+    job = db.get(JobPosting, job_id)
+    if job is None:
+        raise ResumeServiceError(f"Job '{job_id}' was not found.")
+
+    if source_resume_id:
+        source = get_resume_for_profile(db, source_resume_id, profile_id)
+    else:
+        resumes = list_profile_resumes(db, profile_id)
+        originals = [item for item in resumes if item.is_original or item.version_type == "original"]
+        source = originals[-1] if originals else (resumes[-1] if resumes else None)
+        if source is None:
+            raise ResumeServiceError("No source resume available for this profile.")
+
+    # Reuse general optimisation as a safe, non-fabricating rewrite, then lightly
+    # reorder skill groups toward job required skills that already exist on the resume.
+    optimized_data, _changes = optimize_structured_resume(source.structured_data or {}, profile)
+    required = [str(s).strip() for s in (job.required_skills or []) if str(s).strip()]
+    if required and optimized_data.skills:
+        existing = []
+        for group in optimized_data.skills:
+            existing.extend(group.keywords)
+        existing_norm = {_normalize_skill_token(item): item for item in existing}
+        prioritized = [
+            existing_norm[_normalize_skill_token(skill)]
+            for skill in required
+            if _normalize_skill_token(skill) in existing_norm
+        ]
+        if prioritized:
+            remaining = [
+                item
+                for item in existing
+                if _normalize_skill_token(item) not in {_normalize_skill_token(x) for x in prioritized}
+            ]
+            optimized_data.skills = [
+                ResumeSkillGroup(category="Role-Aligned Skills", keywords=list(dict.fromkeys(prioritized))),
+            ]
+            if remaining:
+                optimized_data.skills.append(
+                    ResumeSkillGroup(category="Additional Skills", keywords=list(dict.fromkeys(remaining)))
+                )
+
+    if job.job_title and optimized_data.basics.summary:
+        # Mention the target role only as emphasis text when summary already exists — no new claims.
+        summary = optimized_data.basics.summary.strip()
+        marker = job.job_title.strip()
+        if marker.lower() not in summary.lower():
+            optimized_data.basics.summary = f"{summary} Targeting roles such as {marker}."
+
+    resume_id_new = new_uuid()
+    job_dir = resolve_profiles_dir() / profile_id / "resumes" / "job_specific"
+    for path in (
+        resolve_profiles_dir(),
+        resolve_profiles_dir() / profile_id,
+        resolve_profiles_dir() / profile_id / "resumes",
+        job_dir,
+    ):
+        path.mkdir(parents=True, exist_ok=True)
+    absolute_pdf = job_dir / f"{resume_id_new}.pdf"
+    write_optimized_pdf(absolute_pdf, optimized_data)
+
+    tailored = ResumeVersion(
+        id=resume_id_new,
+        profile_id=profile_id,
+        version_type="job_specific",
+        file_path=_store_relative_path(absolute_pdf),
+        structured_data=optimized_data.model_dump(),
+        source_job_id=job_id,
+        version_number=_next_version_number(db, profile_id),
+        is_original=False,
+    )
+    db.add(tailored)
+    db.commit()
+    db.refresh(tailored)
+    return tailored
+
