@@ -20,6 +20,7 @@ DEFAULT_DATABASE_PATH = DATABASE_DIR / "application.db"
 DEFAULT_PROFILES_DIR = DATA_DIR / "profiles"
 DEFAULT_IMPORTS_DIR = DATA_DIR / "imports"
 DEFAULT_LOGS_DIR = DATA_DIR / "logs"
+DEFAULT_SCHEDULER_DB_PATH = DATABASE_DIR / "scheduler.db"
 MAX_RESUME_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_IMPORT_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
 MAX_IMPORT_PROCESSED_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MB inline payload safeguard
@@ -67,6 +68,19 @@ def resolve_logs_dir() -> Path:
     path = Path(override) if override else DEFAULT_LOGS_DIR
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def resolve_scheduler_db_path() -> Path:
+    """Return the APScheduler SQLite jobstore path (overrideable for tests)."""
+    override = os.environ.get("SCHEDULER_JOBSTORE_PATH")
+    path = Path(override) if override else DEFAULT_SCHEDULER_DB_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def scheduler_disabled() -> bool:
+    """When true, FastAPI lifespan skips starting APScheduler (used by pytest)."""
+    return os.environ.get("DISABLE_SCHEDULER", "").strip().lower() in {"1", "true", "yes"}
 
 
 def build_database_url(path: Path | None = None) -> str:

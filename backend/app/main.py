@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -11,15 +12,27 @@ from fastapi.responses import JSONResponse
 
 from app import models  # noqa: F401  # register model metadata
 from app.api.router import api_router
+from app.services.scheduler_service import scheduler_service
 from app.utils.logging_config import configure_logging
 
 configure_logging()
 logger = logging.getLogger("app.main")
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    scheduler_service.start()
+    try:
+        yield
+    finally:
+        scheduler_service.shutdown(wait=False)
+
+
 app = FastAPI(
     title="Job Assistant",
-    version="0.1.0",
+    version="0.2.0",
     description="Local-first job search and resume intelligence API",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -49,7 +62,6 @@ async def http_exception_handler(_request: Request, exc: HTTPException) -> JSONR
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
-    # Do not dump raw request bodies that may contain pasted secrets.
     logger.info("Request validation failed (%s issue(s))", len(exc.errors()))
     return JSONResponse(
         status_code=422,

@@ -1,4 +1,10 @@
 import type {
+  DiscoveryRunLog,
+  DiscoverySource,
+  DiscoverySourceType,
+  ProfileSearchConfig,
+} from "@/types/discovery";
+import type {
   GeminiStatus,
   ImportSourceType,
   JobImport,
@@ -11,6 +17,13 @@ import type {
   ResumeVersion,
   StructuredResumeData,
 } from "@/types/resume";
+
+export type {
+  DiscoveryRunLog,
+  DiscoverySource,
+  DiscoverySourceType,
+  ProfileSearchConfig,
+};
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1";
 
@@ -276,4 +289,88 @@ export function tailorResumeForEvaluation(
     `/evaluations/${evaluationId}/tailor-resume`,
     { method: "POST" },
   );
+}
+
+export function listDiscoverySources(activeOnly = false): Promise<DiscoverySource[]> {
+  const query = activeOnly ? "?active_only=true" : "";
+  return request<DiscoverySource[]>(`/discovery/sources${query}`);
+}
+
+export function createDiscoverySource(payload: {
+  source_type: DiscoverySourceType;
+  name: string;
+  identifier: string;
+  config_json?: Record<string, unknown> | null;
+  is_active?: boolean;
+}): Promise<DiscoverySource> {
+  return request<DiscoverySource>("/discovery/sources", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateDiscoverySource(
+  sourceId: string,
+  payload: Partial<{
+    name: string;
+    identifier: string;
+    config_json: Record<string, unknown> | null;
+    is_active: boolean;
+  }>,
+): Promise<DiscoverySource> {
+  return request<DiscoverySource>(`/discovery/sources/${sourceId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteDiscoverySource(sourceId: string): Promise<void> {
+  return request<void>(`/discovery/sources/${sourceId}`, { method: "DELETE" });
+}
+
+export function getProfileSearchConfig(profileId: string): Promise<ProfileSearchConfig> {
+  return request<ProfileSearchConfig>(`/profiles/${profileId}/search-config`);
+}
+
+export function updateProfileSearchConfig(
+  profileId: string,
+  payload: Partial<{
+    keywords: string[];
+    locations: string[];
+    work_modes: string[];
+    min_match_score: number;
+    interval_minutes: number;
+  }>,
+): Promise<ProfileSearchConfig> {
+  return request<ProfileSearchConfig>(`/profiles/${profileId}/search-config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function startProfileScheduler(profileId: string): Promise<ProfileSearchConfig> {
+  return request<ProfileSearchConfig>(`/profiles/${profileId}/scheduler/start`, { method: "POST" });
+}
+
+export function pauseProfileScheduler(profileId: string): Promise<ProfileSearchConfig> {
+  return request<ProfileSearchConfig>(`/profiles/${profileId}/scheduler/pause`, { method: "POST" });
+}
+
+export function resumeProfileScheduler(profileId: string): Promise<ProfileSearchConfig> {
+  return request<ProfileSearchConfig>(`/profiles/${profileId}/scheduler/resume`, { method: "POST" });
+}
+
+export function stopProfileScheduler(profileId: string): Promise<ProfileSearchConfig> {
+  return request<ProfileSearchConfig>(`/profiles/${profileId}/scheduler/stop`, { method: "POST" });
+}
+
+export function runDiscoveryNow(profileId: string): Promise<DiscoveryRunLog> {
+  return request<DiscoveryRunLog>(`/profiles/${profileId}/discovery/run-now`, { method: "POST" });
+}
+
+export function listDiscoveryLogs(profileId: string, limit = 50): Promise<DiscoveryRunLog[]> {
+  return request<DiscoveryRunLog[]>(`/profiles/${profileId}/discovery/logs?limit=${limit}`);
 }

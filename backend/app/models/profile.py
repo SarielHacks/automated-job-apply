@@ -33,3 +33,9 @@ class CandidateProfile(Base):
 
     resumes: Mapped[list] = relationship("ResumeVersion", back_populates="profile")
     evaluations: Mapped[list] = relationship("ProfileJobEvaluation", back_populates="profile")
+    search_config: Mapped[object | None] = relationship(
+        "ProfileSearchConfig",
+        back_populates="profile",
+        uselist=False,
+    )
+    discovery_run_logs: Mapped[list] = relationship("DiscoveryRunLog", back_populates="profile")

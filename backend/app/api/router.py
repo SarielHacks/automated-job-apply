@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import dashboard, evaluations, health, imports, jobs, profiles, resumes, settings
+from app.api.routes import dashboard, discovery, evaluations, health, imports, jobs, profiles, resumes, settings
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["health"])
@@ -14,4 +14,6 @@ api_router.include_router(imports.router)
 api_router.include_router(jobs.router)
 api_router.include_router(evaluations.router)
 api_router.include_router(evaluations.profile_router)
+api_router.include_router(discovery.router)
+api_router.include_router(discovery.profile_router)
 api_router.include_router(settings.router)
