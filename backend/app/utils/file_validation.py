@@ -19,7 +19,8 @@ class FileValidationError(ValueError):
 
 def sanitize_filename(filename: str | None) -> str:
     raw = Path(filename or "resume").name
-    cleaned = re.sub(r"[^\w.\- ]+", "_", raw, flags=re.UNICODE).strip(" .")
+    cleaned = re.sub(r"[^\w.\-]+", "_", raw, flags=re.UNICODE).strip("._")
+    cleaned = re.sub(r"_+", "_", cleaned)
     return cleaned[:180] or "resume"
 
 

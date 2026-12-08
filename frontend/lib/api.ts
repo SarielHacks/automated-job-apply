@@ -1,4 +1,10 @@
-import type { Profile, ResumeVersion, StructuredResumeData } from "@/types/resume";
+import type {
+  AtsScoreResult,
+  OptimizeResumeResult,
+  Profile,
+  ResumeVersion,
+  StructuredResumeData,
+} from "@/types/resume";
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1";
 
@@ -54,6 +60,14 @@ export function updateStructuredResume(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ structured_data }),
   });
+}
+
+export function scoreResume(resumeId: string): Promise<AtsScoreResult> {
+  return request<AtsScoreResult>(`/resumes/${resumeId}/score`, { method: "POST" });
+}
+
+export function optimizeResume(resumeId: string): Promise<OptimizeResumeResult> {
+  return request<OptimizeResumeResult>(`/resumes/${resumeId}/optimize`, { method: "POST" });
 }
 
 export function downloadResumeUrl(resumeId: string): string {

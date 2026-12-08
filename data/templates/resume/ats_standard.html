@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{{ basics.name or "Resume" }}</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 16mm 14mm 16mm 14mm;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #111;
+      font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.35;
+    }
+    h1 {
+      margin: 0 0 4px 0;
+      font-size: 18pt;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    h2 {
+      margin: 14px 0 6px 0;
+      padding-bottom: 2px;
+      border-bottom: 1px solid #222;
+      font-size: 11pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+    .contact {
+      margin: 0 0 8px 0;
+      color: #222;
+      font-size: 9.5pt;
+    }
+    .contact span + span::before {
+      content: " | ";
+      color: #666;
+    }
+    .summary {
+      margin: 0;
+    }
+    .section {
+      page-break-inside: avoid;
+    }
+    .item {
+      margin: 0 0 8px 0;
+    }
+    .item-header {
+      display: block;
+      font-weight: 650;
+    }
+    .item-subheader {
+      display: block;
+      color: #333;
+      font-size: 9.5pt;
+    }
+    .dates {
+      color: #444;
+      font-weight: 500;
+    }
+    ul {
+      margin: 4px 0 0 16px;
+      padding: 0;
+    }
+    li {
+      margin: 0 0 2px 0;
+    }
+    .skills-row {
+      margin: 0 0 3px 0;
+    }
+    .skills-row strong {
+      font-weight: 650;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>{{ basics.name or "Candidate" }}</h1>
+    <p class="contact">
+      {% if basics.email %}<span>{{ basics.email }}</span>{% endif %}
+      {% if basics.phone %}<span>{{ basics.phone }}</span>{% endif %}
+      {% if basics.location %}<span>{{ basics.location }}</span>{% endif %}
+      {% for link in basics.links %}<span>{{ link }}</span>{% endfor %}
+    </p>
+  </header>
+
+  {% if basics.summary %}
+  <section class="section">
+    <h2>Professional Summary</h2>
+    <p class="summary">{{ basics.summary }}</p>
+  </section>
+  {% endif %}
+
+  {% if skills %}
+  <section class="section">
+    <h2>Skills</h2>
+    {% for group in skills %}
+      <p class="skills-row">
+        {% if group.category %}<strong>{{ group.category }}:</strong> {% endif %}
+        {{ group.keywords | join(", ") }}
+      </p>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if work %}
+  <section class="section">
+    <h2>Experience</h2>
+    {% for job in work %}
+      <div class="item">
+        <span class="item-header">
+          {{ job.position or "Role" }}{% if job.company %} — {{ job.company }}{% endif %}
+        </span>
+        {% if job.start_date or job.end_date %}
+        <span class="item-subheader dates">
+          {{ job.start_date or "" }}{% if job.start_date and job.end_date %} – {% endif %}{{ job.end_date or "" }}
+        </span>
+        {% endif %}
+        {% if job.highlights %}
+        <ul>
+          {% for bullet in job.highlights %}
+          <li>{{ bullet }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if projects %}
+  <section class="section">
+    <h2>Projects</h2>
+    {% for project in projects %}
+      <div class="item">
+        <span class="item-header">{{ project.name or "Project" }}</span>
+        {% if project.description %}<span class="item-subheader">{{ project.description }}</span>{% endif %}
+        {% if project.technologies %}
+        <span class="item-subheader">Technologies: {{ project.technologies | join(", ") }}</span>
+        {% endif %}
+        {% if project.highlights %}
+        <ul>
+          {% for bullet in project.highlights %}
+          <li>{{ bullet }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if education %}
+  <section class="section">
+    <h2>Education</h2>
+    {% for edu in education %}
+      <div class="item">
+        <span class="item-header">
+          {% if edu.degree %}{{ edu.degree }}{% if edu.field_of_study %} in {{ edu.field_of_study }}{% endif %}{% elif edu.field_of_study %}{{ edu.field_of_study }}{% else %}Education{% endif %}
+          {% if edu.institution %} — {{ edu.institution }}{% endif %}
+        </span>
+        {% if edu.start_date or edu.end_date %}
+        <span class="item-subheader dates">
+          {{ edu.start_date or "" }}{% if edu.start_date and edu.end_date %} – {% endif %}{{ edu.end_date or "" }}
+        </span>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if certifications %}
+  <section class="section">
+    <h2>Certifications</h2>
+    <ul>
+      {% for cert in certifications %}
+      <li>
+        {{ cert.name or "Certification" }}
+        {% if cert.issuer %} — {{ cert.issuer }}{% endif %}
+        {% if cert.date %} ({{ cert.date }}){% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if achievements %}
+  <section class="section">
+    <h2>Achievements</h2>
+    <ul>
+      {% for item in achievements %}
+      <li>{{ item }}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</body>
+</html>

@@ -1,4 +1,4 @@
-"""Resume upload, parsing, review, and download routes."""
+"""Resume upload, parsing, ATS scoring, optimisation, and download routes."""
 
 from __future__ import annotations
 
@@ -7,8 +7,10 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.schemas.ats import AtsScoreResult, OptimizeResumeResult
 from app.schemas.resume import ResumeRead, StructuredResumeUpdate
-from app.services import resume_service
+from app.services import ats_service, resume_service
+from app.services.pdf_service import build_download_filename
 from app.services.resume_service import (
     ProfileNotFoundError,
     ResumeNotFoundError,
@@ -89,6 +91,32 @@ def update_structured_resume(
     return ResumeRead.model_validate(resume)
 
 
+@router.post("/{resume_id}/score", response_model=AtsScoreResult)
+def score_resume(resume_id: str, db: Session = Depends(get_db)) -> AtsScoreResult:
+    try:
+        return ats_service.score_resume(db, resume_id)
+    except (ResumeNotFoundError, ResumeServiceError) as exc:
+        raise _http_for_service(exc) from exc
+
+
+@router.post("/{resume_id}/optimize", response_model=OptimizeResumeResult)
+def optimize_resume(resume_id: str, db: Session = Depends(get_db)) -> OptimizeResumeResult:
+    try:
+        source, optimized, changes = resume_service.create_optimized_resume(db, resume_id)
+        # Score the new optimized version for immediate UI feedback.
+        scored = ats_service.score_resume(db, optimized.id)
+    except (ProfileNotFoundError, ResumeNotFoundError, ResumeServiceError) as exc:
+        raise _http_for_service(exc) from exc
+
+    return OptimizeResumeResult(
+        source_resume_id=source.id,
+        optimized_resume=ResumeRead.model_validate(scored.resume),
+        ats_score=scored.ats_score,
+        changes_summary=changes,
+        disclaimer=ats_service.ATS_DISCLAIMER,
+    )
+
+
 @router.get("/{resume_id}/download")
 def download_resume(resume_id: str, db: Session = Depends(get_db)) -> FileResponse:
     try:
@@ -100,8 +128,8 @@ def download_resume(resume_id: str, db: Session = Depends(get_db)) -> FileRespon
     if absolute.suffix.lower() == ".docx":
         media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     return FileResponse(
-        path=absolute,
+        path=str(absolute),
         media_type=media_type,
-        filename=absolute.name,
+        filename=build_download_filename(resume),
         content_disposition_type="attachment",
     )

@@ -18,6 +18,10 @@ _TEST_DB.parent.mkdir(parents=True, exist_ok=True)
 _TEST_PROFILES.mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_PATH"] = str(_TEST_DB)
 os.environ["PROFILES_DATA_DIR"] = str(_TEST_PROFILES)
+# Short Chromium path used when the project lives under deep OneDrive trees.
+_WINDOWS_BROWSERS = Path(r"C:\pw-browsers")
+if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and _WINDOWS_BROWSERS.exists():
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_WINDOWS_BROWSERS)
 
 import httpx
 import pytest

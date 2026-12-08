@@ -64,3 +64,30 @@ export type ResumeVersion = {
   created_at: string;
   is_original: boolean;
 };
+
+export type AtsCategoryBreakdown = {
+  category: string;
+  score: number;
+  max_score: number;
+  findings: string[];
+  recommendations: string[];
+};
+
+export type AtsScoreResult = {
+  resume_id: string;
+  profile_id: string;
+  ats_score: number;
+  target_score: number;
+  meets_target: boolean;
+  categories: AtsCategoryBreakdown[];
+  disclaimer: string;
+  resume: ResumeVersion;
+};
+
+export type OptimizeResumeResult = {
+  source_resume_id: string;
+  optimized_resume: ResumeVersion;
+  ats_score: number | null;
+  changes_summary: string[];
+  disclaimer: string;
+};
