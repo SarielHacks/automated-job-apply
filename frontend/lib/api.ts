@@ -1,3 +1,4 @@
+import type { ImportSourceType, JobImport } from "@/types/import";
 import type {
   AtsScoreResult,
   OptimizeResumeResult,
@@ -72,4 +73,58 @@ export function optimizeResume(resumeId: string): Promise<OptimizeResumeResult> 
 
 export function downloadResumeUrl(resumeId: string): string {
   return `${API_BASE_URL}/resumes/${resumeId}/download`;
+}
+
+export function listImports(): Promise<JobImport[]> {
+  return request<JobImport[]>("/imports");
+}
+
+export function getImport(importId: string): Promise<JobImport> {
+  return request<JobImport>(`/imports/${importId}`);
+}
+
+export function createImport(source_type: ImportSourceType): Promise<JobImport> {
+  return request<JobImport>("/imports", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source_type }),
+  });
+}
+
+export async function uploadImportFiles(
+  importId: string,
+  files: File[],
+  sourceHint?: string,
+): Promise<JobImport> {
+  const body = new FormData();
+  for (const file of files) {
+    body.append("files", file);
+  }
+  if (sourceHint) {
+    body.append("source_hint", sourceHint);
+  }
+  return request<JobImport>(`/imports/${importId}/files`, {
+    method: "POST",
+    body,
+  });
+}
+
+export function attachImportText(importId: string, text: string): Promise<JobImport> {
+  return request<JobImport>(`/imports/${importId}/text`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+}
+
+export function attachImportUrl(importId: string, url: string): Promise<JobImport> {
+  return request<JobImport>(`/imports/${importId}/url`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+}
+
+export function abandonImport(importId: string): Promise<JobImport> {
+  return request<JobImport>(`/imports/${importId}`, { method: "DELETE" });
 }

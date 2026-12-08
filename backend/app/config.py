@@ -16,7 +16,10 @@ DATA_DIR = PROJECT_ROOT / "data"
 DATABASE_DIR = DATA_DIR / "database"
 DEFAULT_DATABASE_PATH = DATABASE_DIR / "application.db"
 DEFAULT_PROFILES_DIR = DATA_DIR / "profiles"
+DEFAULT_IMPORTS_DIR = DATA_DIR / "imports"
 MAX_RESUME_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_IMPORT_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
+MAX_IMPORT_PROCESSED_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MB inline payload safeguard
 
 
 def resolve_database_path() -> Path:
@@ -31,6 +34,14 @@ def resolve_profiles_dir() -> Path:
     """Return the profiles artifact directory (overrideable for tests)."""
     override = os.environ.get("PROFILES_DATA_DIR")
     path = Path(override) if override else DEFAULT_PROFILES_DIR
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def resolve_imports_dir() -> Path:
+    """Return the job-import artifact directory (overrideable for tests)."""
+    override = os.environ.get("IMPORTS_DATA_DIR")
+    path = Path(override) if override else DEFAULT_IMPORTS_DIR
     path.mkdir(parents=True, exist_ok=True)
     return path
 

@@ -1,2 +1,106 @@
-"""Reserved directory module. Behavior for this area is not part of Milestone 1A."""
+"""Manual job import routes (Milestone 1D foundation — no Gemini extraction yet)."""
 
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.schemas.job_import import (
+    JobImportCreate,
+    JobImportRead,
+    JobImportTextAttach,
+    JobImportUrlAttach,
+)
+from app.services import import_service
+from app.services.import_service import ImportNotFoundError, ImportServiceError
+
+router = APIRouter(prefix="/imports", tags=["imports"])
+
+
+def _http_for_service(exc: Exception) -> HTTPException:
+    if isinstance(exc, ImportNotFoundError):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, ImportServiceError):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Unexpected import error")
+
+
+@router.post("", response_model=JobImportRead, status_code=status.HTTP_201_CREATED)
+def create_job_import(payload: JobImportCreate, db: Session = Depends(get_db)) -> JobImportRead:
+    try:
+        job_import = import_service.create_import(db, payload.source_type)
+    except ImportServiceError as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.get("", response_model=list[JobImportRead])
+def list_job_imports(db: Session = Depends(get_db)) -> list[JobImportRead]:
+    return [import_service.to_import_read(item) for item in import_service.list_imports(db)]
+
+
+@router.get("/{import_id}", response_model=JobImportRead)
+def get_job_import(import_id: str, db: Session = Depends(get_db)) -> JobImportRead:
+    try:
+        job_import = import_service.get_import(db, import_id)
+    except ImportNotFoundError as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.post("/{import_id}/files", response_model=JobImportRead)
+async def upload_import_files(
+    import_id: str,
+    files: list[UploadFile] = File(...),
+    source_hint: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+) -> JobImportRead:
+    if not files:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one image is required.")
+
+    payloads: list[tuple[str | None, bytes, str | None]] = []
+    for upload in files:
+        content = await upload.read()
+        payloads.append((upload.filename, content, source_hint))
+
+    try:
+        job_import = import_service.attach_images(db, import_id, payloads)
+    except (ImportNotFoundError, ImportServiceError) as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.post("/{import_id}/text", response_model=JobImportRead)
+def attach_import_text(
+    import_id: str,
+    payload: JobImportTextAttach,
+    db: Session = Depends(get_db),
+) -> JobImportRead:
+    try:
+        job_import = import_service.attach_text(db, import_id, payload.text)
+    except (ImportNotFoundError, ImportServiceError) as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.post("/{import_id}/url", response_model=JobImportRead)
+def attach_import_url(
+    import_id: str,
+    payload: JobImportUrlAttach,
+    db: Session = Depends(get_db),
+) -> JobImportRead:
+    try:
+        job_import = import_service.attach_url(db, import_id, payload.url)
+    except (ImportNotFoundError, ImportServiceError) as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.delete("/{import_id}", response_model=JobImportRead)
+def abandon_job_import(import_id: str, db: Session = Depends(get_db)) -> JobImportRead:
+    try:
+        job_import = import_service.abandon_import(db, import_id)
+    except (ImportNotFoundError, ImportServiceError) as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)

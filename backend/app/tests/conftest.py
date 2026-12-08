@@ -14,10 +14,13 @@ from pathlib import Path
 _TEST_ROOT = Path(tempfile.mkdtemp(prefix="job_assistant_"))
 _TEST_DB = _TEST_ROOT / "database" / "test.db"
 _TEST_PROFILES = _TEST_ROOT / "profiles"
+_TEST_IMPORTS = _TEST_ROOT / "imports"
 _TEST_DB.parent.mkdir(parents=True, exist_ok=True)
 _TEST_PROFILES.mkdir(parents=True, exist_ok=True)
+_TEST_IMPORTS.mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_PATH"] = str(_TEST_DB)
 os.environ["PROFILES_DATA_DIR"] = str(_TEST_PROFILES)
+os.environ["IMPORTS_DATA_DIR"] = str(_TEST_IMPORTS)
 # Short Chromium path used when the project lives under deep OneDrive trees.
 _WINDOWS_BROWSERS = Path(r"C:\pw-browsers")
 if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and _WINDOWS_BROWSERS.exists():
