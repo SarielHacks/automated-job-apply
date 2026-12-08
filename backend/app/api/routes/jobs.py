@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.api.routes.evaluations import _evaluation_read
 from app.database import get_db
 from app.schemas.evaluation import EvaluationRead
 from app.schemas.job import JobRead
@@ -44,7 +45,7 @@ def list_evaluations_for_job(job_id: str, db: Session = Depends(get_db)) -> list
     except JobNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     rows = evaluation_service.list_job_evaluations(db, job_id)
-    return [EvaluationRead.model_validate(row) for row in rows]
+    return [_evaluation_read(db, row) for row in rows]
 
 
 @router.post("/{job_id}/evaluate/{profile_id}", response_model=EvaluationRead)
@@ -54,11 +55,11 @@ def evaluate_job_for_profile(
     db: Session = Depends(get_db),
 ) -> EvaluationRead:
     try:
-        evaluation, _created = evaluation_service.create_or_get_evaluation(
+        evaluation, _created = evaluation_service.evaluate_job_for_profile(
             db, profile_id=profile_id, job_id=job_id
         )
     except EvaluationServiceError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except JobServiceError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return EvaluationRead.model_validate(evaluation)
+    return _evaluation_read(db, evaluation)

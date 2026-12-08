@@ -221,6 +221,29 @@ export function confirmImport(
   });
 }
 
+export type PriorityTier = "very_high" | "high" | "medium" | "lower";
+
+export type PriorityBreakdown = {
+  weights?: Record<string, number>;
+  factors?: {
+    match_score?: number;
+    competition_score?: number;
+    competition_label?: string;
+    freshness_score?: number;
+    freshness_label?: string;
+    age_days?: number | null;
+    location_score?: number;
+    location_label?: string;
+    experience_score?: number;
+    experience_fit?: number;
+    experience_label?: string;
+  };
+  applicant_count?: number | null;
+  applicant_count_is_estimate?: boolean;
+  estimate_note?: string | null;
+  explanation?: string;
+};
+
 export type JobPosting = {
   id: string;
   source_job_id: string | null;
@@ -232,6 +255,8 @@ export type JobPosting = {
   preferred_skills: string[];
   employment_type: string | null;
   job_description: string | null;
+  applicant_count?: number | null;
+  applicant_count_is_estimate?: boolean;
   evaluation_count: number;
   created_at: string;
 };
@@ -246,9 +271,15 @@ export type Evaluation = {
   missing_skills: string[];
   eligibility_status: string;
   priority_score: number;
+  priority_tier?: PriorityTier | string | null;
+  priority_breakdown?: PriorityBreakdown | null;
   evaluation_status: string;
   created_at: string;
   updated_at: string;
+  applicant_count?: number | null;
+  applicant_count_is_estimate?: boolean | null;
+  job_title?: string | null;
+  company_name?: string | null;
 };
 
 export type DashboardStats = {
@@ -276,6 +307,20 @@ export function getJob(jobId: string): Promise<JobPosting> {
 
 export function listJobEvaluations(jobId: string): Promise<Evaluation[]> {
   return request<Evaluation[]>(`/jobs/${jobId}/evaluations`);
+}
+
+export function listProfileEvaluations(
+  profileId: string,
+  priorityTier?: string,
+): Promise<Evaluation[]> {
+  const query = priorityTier ? `?priority_tier=${encodeURIComponent(priorityTier)}` : "";
+  return request<Evaluation[]>(`/profiles/${profileId}/evaluations${query}`);
+}
+
+export function recalculateProfilePriorities(profileId: string): Promise<Evaluation[]> {
+  return request<Evaluation[]>(`/profiles/${profileId}/evaluations/recalculate-priorities`, {
+    method: "POST",
+  });
 }
 
 export function evaluateJobForProfile(jobId: string, profileId: string): Promise<Evaluation> {

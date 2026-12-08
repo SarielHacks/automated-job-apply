@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.base import utcnow
 from app.models.evaluation import ProfileJobEvaluation
 from app.models.job import JobPosting
 from app.models.profile import CandidateProfile
 from app.models.resume import ResumeVersion
 from app.services.duplicate_service import find_profile_duplicate_state
+from app.services.priority_service import PRIORITY_TIERS, calculate_job_priority, experience_fit_score
 
 
 class EvaluationNotFoundError(LookupError):
@@ -89,7 +91,13 @@ def score_profile_against_job(
     else:
         eligibility = "stretch"
 
-    priority = round(min(100.0, match_score + (5.0 if job.location and "remote" in job.location.lower() else 0.0)), 2)
+    exp_score, experience_fit, _exp_label = experience_fit_score(job, profile)
+    priority = calculate_job_priority(
+        job,
+        profile,
+        match_score=match_score,
+        experience_fit=experience_fit,
+    )
     reason_parts = [
         f"Matched {len(matched)}/{len(required) or 0} required skills",
         f"{preferred_hits}/{len(preferred) or 0} preferred skills",
@@ -102,7 +110,11 @@ def score_profile_against_job(
         "matched_skills": matched,
         "missing_skills": missing,
         "eligibility_status": eligibility,
-        "priority_score": priority,
+        "experience_fit": experience_fit,
+        "experience_score": exp_score,
+        "priority_score": priority.priority_score,
+        "priority_tier": priority.priority_tier,
+        "priority_breakdown": priority.priority_breakdown,
         "evaluation_status": "completed",
     }
 
@@ -119,19 +131,43 @@ def list_job_evaluations(db: Session, job_id: str) -> list[ProfileJobEvaluation]
         db.scalars(
             select(ProfileJobEvaluation)
             .where(ProfileJobEvaluation.job_id == job_id)
-            .order_by(ProfileJobEvaluation.created_at.desc())
+            .order_by(ProfileJobEvaluation.priority_score.desc(), ProfileJobEvaluation.created_at.desc())
         ).all()
     )
 
 
-def list_profile_evaluations(db: Session, profile_id: str) -> list[ProfileJobEvaluation]:
-    return list(
-        db.scalars(
-            select(ProfileJobEvaluation)
-            .where(ProfileJobEvaluation.profile_id == profile_id)
-            .order_by(ProfileJobEvaluation.created_at.desc())
-        ).all()
+def list_profile_evaluations(
+    db: Session,
+    profile_id: str,
+    *,
+    priority_tier: str | None = None,
+) -> list[ProfileJobEvaluation]:
+    stmt = select(ProfileJobEvaluation).where(ProfileJobEvaluation.profile_id == profile_id)
+    if priority_tier:
+        tier = priority_tier.strip().lower()
+        if tier not in PRIORITY_TIERS:
+            raise EvaluationServiceError(
+                f"priority_tier must be one of: {', '.join(PRIORITY_TIERS)}"
+            )
+        stmt = stmt.where(ProfileJobEvaluation.priority_tier == tier)
+    stmt = stmt.order_by(
+        ProfileJobEvaluation.priority_score.desc(),
+        ProfileJobEvaluation.created_at.desc(),
     )
+    return list(db.scalars(stmt).all())
+
+
+def _apply_scored_fields(evaluation: ProfileJobEvaluation, scored: dict[str, Any]) -> None:
+    evaluation.match_score = scored["match_score"]
+    evaluation.match_reason = scored["match_reason"]
+    evaluation.matched_skills = scored["matched_skills"]
+    evaluation.missing_skills = scored["missing_skills"]
+    evaluation.eligibility_status = scored["eligibility_status"]
+    evaluation.priority_score = scored["priority_score"]
+    evaluation.priority_tier = scored["priority_tier"]
+    evaluation.priority_breakdown = scored["priority_breakdown"]
+    evaluation.evaluation_status = scored["evaluation_status"]
+    evaluation.updated_at = utcnow()
 
 
 def create_or_get_evaluation(
@@ -139,10 +175,12 @@ def create_or_get_evaluation(
     *,
     profile_id: str,
     job_id: str,
+    refresh: bool = False,
 ) -> tuple[ProfileJobEvaluation, bool]:
     """
     Create a ProfileJobEvaluation or return the existing one.
 
+    When refresh=True and an evaluation already exists, re-score match + priority.
     Returns (evaluation, created).
     """
     profile = db.get(CandidateProfile, profile_id)
@@ -154,7 +192,14 @@ def create_or_get_evaluation(
 
     existing_state = find_profile_duplicate_state(db, profile_id=profile_id, job_id=job_id)
     if existing_state.evaluation is not None:
-        return existing_state.evaluation, False
+        evaluation = existing_state.evaluation
+        if refresh:
+            scored = score_profile_against_job(db, profile, job)
+            _apply_scored_fields(evaluation, scored)
+            db.add(evaluation)
+            db.commit()
+            db.refresh(evaluation)
+        return evaluation, False
 
     scored = score_profile_against_job(db, profile, job)
     evaluation = ProfileJobEvaluation(
@@ -166,9 +211,56 @@ def create_or_get_evaluation(
         missing_skills=scored["missing_skills"],
         eligibility_status=scored["eligibility_status"],
         priority_score=scored["priority_score"],
+        priority_tier=scored["priority_tier"],
+        priority_breakdown=scored["priority_breakdown"],
         evaluation_status=scored["evaluation_status"],
     )
     db.add(evaluation)
     db.commit()
     db.refresh(evaluation)
     return evaluation, True
+
+
+def evaluate_job_for_profile(
+    db: Session,
+    *,
+    profile_id: str,
+    job_id: str,
+) -> tuple[ProfileJobEvaluation, bool]:
+    """Create or re-evaluate a job for a profile (always refreshes scores)."""
+    return create_or_get_evaluation(db, profile_id=profile_id, job_id=job_id, refresh=True)
+
+
+def recalculate_priorities_for_profile(db: Session, profile_id: str) -> list[ProfileJobEvaluation]:
+    """Refresh freshness/competition/location priority fields on active evaluations."""
+    profile = db.get(CandidateProfile, profile_id)
+    if profile is None or not profile.is_active:
+        raise EvaluationServiceError("profile_id must reference an active candidate profile.")
+
+    evaluations = list(
+        db.scalars(
+            select(ProfileJobEvaluation).where(ProfileJobEvaluation.profile_id == profile_id)
+        ).all()
+    )
+    updated: list[ProfileJobEvaluation] = []
+    for evaluation in evaluations:
+        job = db.get(JobPosting, evaluation.job_id)
+        if job is None:
+            continue
+        _, experience_fit, _ = experience_fit_score(job, profile)
+        priority = calculate_job_priority(
+            job,
+            profile,
+            match_score=evaluation.match_score,
+            experience_fit=experience_fit,
+        )
+        evaluation.priority_score = priority.priority_score
+        evaluation.priority_tier = priority.priority_tier
+        evaluation.priority_breakdown = priority.priority_breakdown
+        evaluation.updated_at = utcnow()
+        db.add(evaluation)
+        updated.append(evaluation)
+    db.commit()
+    for evaluation in updated:
+        db.refresh(evaluation)
+    return list_profile_evaluations(db, profile_id)

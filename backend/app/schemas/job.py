@@ -26,6 +26,8 @@ class JobRead(BaseModel):
     job_description: Optional[str]
     recruiter_email: Optional[str]
     posting_date: Optional[str]
+    applicant_count: Optional[int] = None
+    applicant_count_is_estimate: bool = True
     first_discovered_at: datetime
     last_updated_at: datetime
     content_hash: str

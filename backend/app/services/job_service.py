@@ -58,6 +58,8 @@ def create_job_posting(
     posting_date: str | None = None,
     canonical_url: str | None = None,
     source_job_id: str | None = None,
+    applicant_count: int | None = None,
+    applicant_count_is_estimate: bool = True,
 ) -> JobPosting:
     if not company_name or not job_title:
         raise JobServiceError("company_name and job_title are required to create a JobPosting.")
@@ -86,6 +88,8 @@ def create_job_posting(
         job_description=job_description,
         recruiter_email=recruiter_email,
         posting_date=posting_date,
+        applicant_count=applicant_count,
+        applicant_count_is_estimate=bool(applicant_count_is_estimate),
         content_hash=content_hash,
         first_discovered_at=utcnow(),
         last_updated_at=utcnow(),

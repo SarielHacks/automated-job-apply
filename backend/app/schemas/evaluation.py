@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -22,9 +22,15 @@ class EvaluationRead(BaseModel):
     missing_skills: list[str]
     eligibility_status: str
     priority_score: float
+    priority_tier: Optional[str] = None
+    priority_breakdown: Optional[dict[str, Any]] = None
     evaluation_status: str
     created_at: datetime
     updated_at: datetime
+    applicant_count: Optional[int] = None
+    applicant_count_is_estimate: Optional[bool] = None
+    job_title: Optional[str] = None
+    company_name: Optional[str] = None
 
 
 class TailorResumeResponse(BaseModel):

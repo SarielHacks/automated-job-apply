@@ -25,6 +25,8 @@ class ProfileJobEvaluation(Base):
     missing_skills: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     eligibility_status: Mapped[str] = mapped_column(String(64), nullable=False)
     priority_score: Mapped[float] = mapped_column(Float, nullable=False)
+    priority_tier: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    priority_breakdown: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     evaluation_status: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

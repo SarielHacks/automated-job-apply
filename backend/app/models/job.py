@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, new_uuid, utcnow
@@ -28,6 +28,8 @@ class JobPosting(Base):
     job_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     recruiter_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     posting_date: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    applicant_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applicant_count_is_estimate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     first_discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     last_updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

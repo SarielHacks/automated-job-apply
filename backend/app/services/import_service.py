@@ -852,6 +852,8 @@ def confirm_import(
             warning["confirmed"] = False
             return warning
 
+        raw_applicants = fields.get("applicant_count")
+        applicant_count = raw_applicants if isinstance(raw_applicants, int) else None
         job = job_service.create_job_posting(
             db,
             company_name=company,
@@ -868,6 +870,8 @@ def confirm_import(
             posting_date=fields.get("posting_date"),
             canonical_url=fields.get("canonical_url") or fields.get("application_url"),
             source_job_id=fields.get("source_job_id"),
+            applicant_count=applicant_count,
+            applicant_count_is_estimate=True,
         )
 
     evaluation, created = evaluation_service.create_or_get_evaluation(
@@ -905,6 +909,8 @@ def confirm_import(
             "missing_skills": evaluation.missing_skills,
             "eligibility_status": evaluation.eligibility_status,
             "priority_score": evaluation.priority_score,
+            "priority_tier": evaluation.priority_tier,
+            "priority_breakdown": evaluation.priority_breakdown,
             "created": created,
         },
         "existing_application": (

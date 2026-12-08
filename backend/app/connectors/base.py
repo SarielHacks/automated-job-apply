@@ -96,6 +96,9 @@ class DiscoveredJob(BaseModel):
             "posting_date": self.posting_date,
             "canonical_url": self.canonical_url,
             "source_job_id": self.source_job_id,
+            "applicant_count": self.applicant_count,
+            # Portal/ATS/Gmail-sourced counts are approximate (Business Rule 7).
+            "applicant_count_is_estimate": True if self.applicant_count is not None else True,
         }
 
 
