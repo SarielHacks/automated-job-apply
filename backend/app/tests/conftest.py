@@ -11,9 +11,13 @@ import tempfile
 from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 
-_TEST_DB = Path(tempfile.mkdtemp(prefix="job_assistant_")) / "database" / "test.db"
+_TEST_ROOT = Path(tempfile.mkdtemp(prefix="job_assistant_"))
+_TEST_DB = _TEST_ROOT / "database" / "test.db"
+_TEST_PROFILES = _TEST_ROOT / "profiles"
 _TEST_DB.parent.mkdir(parents=True, exist_ok=True)
+_TEST_PROFILES.mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_PATH"] = str(_TEST_DB)
+os.environ["PROFILES_DATA_DIR"] = str(_TEST_PROFILES)
 
 import httpx
 import pytest

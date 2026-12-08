@@ -15,6 +15,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 DATABASE_DIR = DATA_DIR / "database"
 DEFAULT_DATABASE_PATH = DATABASE_DIR / "application.db"
+DEFAULT_PROFILES_DIR = DATA_DIR / "profiles"
+MAX_RESUME_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 def resolve_database_path() -> Path:
@@ -22,6 +24,14 @@ def resolve_database_path() -> Path:
     override = os.environ.get("DATABASE_PATH")
     path = Path(override) if override else DEFAULT_DATABASE_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def resolve_profiles_dir() -> Path:
+    """Return the profiles artifact directory (overrideable for tests)."""
+    override = os.environ.get("PROFILES_DATA_DIR")
+    path = Path(override) if override else DEFAULT_PROFILES_DIR
+    path.mkdir(parents=True, exist_ok=True)
     return path
 
 

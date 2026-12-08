@@ -1,1 +1,61 @@
+import type { Profile, ResumeVersion, StructuredResumeData } from "@/types/resume";
+
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, init);
+  if (!response.ok) {
+    let detail = response.statusText;
+    try {
+      const payload = await response.json();
+      detail = payload.detail ? JSON.stringify(payload.detail) : detail;
+    } catch {
+      // keep status text
+    }
+    throw new Error(detail);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return response.json() as Promise<T>;
+}
+
+export function listProfiles(): Promise<Profile[]> {
+  return request<Profile[]>("/profiles");
+}
+
+export function listProfileResumes(profileId: string): Promise<ResumeVersion[]> {
+  return request<ResumeVersion[]>(`/profiles/${profileId}/resumes`);
+}
+
+export function getResume(resumeId: string): Promise<ResumeVersion> {
+  return request<ResumeVersion>(`/resumes/${resumeId}`);
+}
+
+export async function uploadResume(profileId: string, file: File): Promise<ResumeVersion> {
+  const body = new FormData();
+  body.append("file", file);
+  return request<ResumeVersion>(`/profiles/${profileId}/resumes`, {
+    method: "POST",
+    body,
+  });
+}
+
+export function parseResume(resumeId: string): Promise<ResumeVersion> {
+  return request<ResumeVersion>(`/resumes/${resumeId}/parse`, { method: "POST" });
+}
+
+export function updateStructuredResume(
+  resumeId: string,
+  structured_data: StructuredResumeData,
+): Promise<ResumeVersion> {
+  return request<ResumeVersion>(`/resumes/${resumeId}/structured`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ structured_data }),
+  });
+}
+
+export function downloadResumeUrl(resumeId: string): string {
+  return `${API_BASE_URL}/resumes/${resumeId}/download`;
+}

@@ -2,8 +2,10 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import health, profiles
+from app.api.routes import health, profiles, resumes
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["health"])
 api_router.include_router(profiles.router, tags=["profiles"])
+api_router.include_router(resumes.profile_router)
+api_router.include_router(resumes.router)
