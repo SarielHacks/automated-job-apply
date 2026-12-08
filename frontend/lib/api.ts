@@ -238,6 +238,21 @@ export type Evaluation = {
   updated_at: string;
 };
 
+export type DashboardStats = {
+  active_profiles: number;
+  canonical_jobs: number;
+  evaluations: number;
+  pending_imports: number;
+  unreviewed_imports: number;
+  reviewed_imports: number;
+  confirmed_imports: number;
+};
+
+export function getDashboardStats(profileId?: string): Promise<DashboardStats> {
+  const query = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : "";
+  return request<DashboardStats>(`/dashboard/stats${query}`);
+}
+
 export function listJobs(): Promise<JobPosting[]> {
   return request<JobPosting[]>("/jobs");
 }
