@@ -16,7 +16,7 @@ Error payloads use clean JSON: `{ "detail": "...", "error_code": "..." }` (no cl
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/dashboard/stats` | Live counts: `active_profiles`, `canonical_jobs`, `evaluations`, `pending_imports`, `unreviewed_imports`, `reviewed_imports`, `confirmed_imports`. Optional `?profile_id=` scopes evaluations. |
+| GET | `/dashboard/stats` | Live counts: `active_profiles`, `canonical_jobs`, `evaluations`, `pending_imports`, `unreviewed_imports`, `reviewed_imports`, `confirmed_imports`, **`high_priority_opportunities`**, **`active_discovery_schedules`**, **`jobs_discovered_today`**. Optional `?profile_id=` scopes evaluations / high-priority counts. |
 
 ## Profiles
 
@@ -62,13 +62,51 @@ Error payloads use clean JSON: `{ "detail": "...", "error_code": "..." }` (no cl
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/jobs` | List canonical jobs |
+| GET | `/jobs` | List canonical jobs (includes `applicant_count`, `applicant_count_is_estimate`) |
 | GET | `/jobs/{job_id}` | Get job |
-| GET | `/jobs/{job_id}/evaluations` | Evaluations for a job |
-| POST | `/jobs/{job_id}/evaluate/{profile_id}` | Create or return existing evaluation |
+| GET | `/jobs/{job_id}/evaluations` | Evaluations for a job (sorted by `priority_score` desc) |
+| POST | `/jobs/{job_id}/evaluate/{profile_id}` | Create or refresh evaluation (match + priority) |
 | GET | `/evaluations/{evaluation_id}` | Get evaluation |
-| GET | `/profiles/{profile_id}/evaluations` | Profile-scoped evaluations |
+| GET | `/profiles/{profile_id}/evaluations` | Profile evaluations sorted by `priority_score` desc; optional `?priority_tier=` |
+| POST | `/profiles/{profile_id}/evaluations/recalculate-priorities` | Refresh freshness/competition/location priority fields |
 | POST | `/evaluations/{evaluation_id}/tailor-resume` | Job-specific resume (zero fabrication) |
+
+Evaluation payloads include `priority_score`, `priority_tier`, `priority_breakdown`, and joined `applicant_count` / `applicant_count_is_estimate`.
+
+## Discovery sources
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/discovery/sources` | List sources (`?active_only=true` optional) |
+| POST | `/discovery/sources` | Create source (`source_type`, `name`, `identifier`, `config_json`, `is_active`) |
+| PATCH | `/discovery/sources/{source_id}` | Update name / identifier / config / active flag |
+| DELETE | `/discovery/sources/{source_id}` | Delete source |
+
+`source_type` values: `greenhouse_board`, `lever_board`, `ashby_board`, `portal_feed`, `gmail_alerts`.
+
+## Search config & scheduler
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/profiles/{profile_id}/search-config` | Get or auto-create `ProfileSearchConfig` |
+| PUT | `/profiles/{profile_id}/search-config` | Update keywords, locations, work_modes, `min_match_score`, `interval_minutes` |
+| POST | `/profiles/{profile_id}/scheduler/start` | Enable schedule (`is_enabled=true`, set `next_run_at`) |
+| POST | `/profiles/{profile_id}/scheduler/pause` | Pause (`is_paused=true`, clear `next_run_at`) |
+| POST | `/profiles/{profile_id}/scheduler/resume` | Resume paused schedule |
+| POST | `/profiles/{profile_id}/scheduler/stop` | Disable schedule and remove APScheduler job |
+| POST | `/profiles/{profile_id}/discovery/run-now` | Manual orchestrator run → `DiscoveryRunLog` |
+| GET | `/profiles/{profile_id}/discovery/logs` | Recent run logs (`?limit=1..200`) |
+
+## Gmail OAuth (per profile)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/profiles/{profile_id}/gmail/connect` | Build Google OAuth URL (`gmail.readonly`) with signed `state` |
+| GET | `/profiles/{profile_id}/gmail/callback` | Exchange code, store tokens in OS keyring, return status |
+| GET | `/profiles/{profile_id}/gmail/status` | Connection status (`connected`, `email`, `scopes`, `expiry`) |
+| DELETE | `/profiles/{profile_id}/gmail/disconnect` | Delete keyring token for profile |
+
+Tokens live under keyring service `job-assistant-gmail-{profile_id}` — never in SQLite or `.env`.
 
 ## Settings
 
@@ -86,7 +124,14 @@ Successful confirm:
 {
   "confirmed": true,
   "job": { "id": "...", "company_name": "...", "job_title": "..." },
-  "evaluation": { "id": "...", "profile_id": "...", "job_id": "...", "match_score": 80.0 }
+  "evaluation": {
+    "id": "...",
+    "profile_id": "...",
+    "job_id": "...",
+    "match_score": 80.0,
+    "priority_score": 72.5,
+    "priority_tier": "high"
+  }
 }
 ```
 

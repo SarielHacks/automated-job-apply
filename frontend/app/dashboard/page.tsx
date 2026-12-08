@@ -5,7 +5,8 @@ export default function DashboardPage() {
     <section>
       <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
       <p className="mt-2 max-w-2xl text-zinc-600">
-        Live workspace overview for profiles, canonical jobs, evaluations, and pending imports.
+        Live workspace overview for profiles, canonical jobs, priority opportunities, discovery
+        schedules, and pending imports.
       </p>
       <DashboardOverview />
     </section>

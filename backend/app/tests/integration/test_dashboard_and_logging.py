@@ -19,6 +19,9 @@ async def test_dashboard_stats_endpoint(client: httpx.AsyncClient) -> None:
     assert payload["canonical_jobs"] == 0
     assert payload["evaluations"] == 0
     assert payload["pending_imports"] == 0
+    assert payload["high_priority_opportunities"] == 0
+    assert payload["active_discovery_schedules"] == 0
+    assert payload["jobs_discovered_today"] == 0
 
     created = await client.post(
         "/api/v1/profiles",

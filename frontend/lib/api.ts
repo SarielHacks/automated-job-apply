@@ -290,6 +290,9 @@ export type DashboardStats = {
   unreviewed_imports: number;
   reviewed_imports: number;
   confirmed_imports: number;
+  high_priority_opportunities: number;
+  active_discovery_schedules: number;
+  jobs_discovered_today: number;
 };
 
 export function getDashboardStats(profileId?: string): Promise<DashboardStats> {

@@ -1,4 +1,4 @@
-# Development Log — Phase 1 (Milestones 1A–1G)
+# Development Log — Phase 1 (1A–1G) & Phase 2 (2A–2E)
 
 ## Milestone 1A — Project Foundation & Database
 
@@ -45,8 +45,36 @@
 - Documentation: `README.md`, `docs/DATABASE_DESIGN.md`, `docs/API_REFERENCE.md`, this log.
 - Hygiene: `.gitignore` covers `.env`, SQLite, `data/profiles|imports|logs`, `.venv`, `node_modules`; Alembic at head.
 
-## Known Phase 1 boundaries
+## Milestone 2A — Discovery Models, Search Configs & APScheduler
 
-- Application tracking UI is deferred; ownership enforcement exists in `application_service`.
-- Live Gemini calls are optional and gated behind `@pytest.mark.live`.
-- Spec Section 18 is not numbered in `IMPLEMENTATION_SPEC.md`; Phase 1 acceptance maps to Sections 11–13 (suite in §12, execution rules in §13).
+- Tables: `discovery_sources`, `profile_search_configs`, `discovery_run_logs` (Alembic `531680d5ceba`).
+- CRUD APIs for sources + per-profile search config; Start/Pause/Resume/Stop/Run-Now scheduler service.
+
+## Milestone 2B — ATS Board & Portal Discovery Orchestrator
+
+- Greenhouse / Lever / Ashby board listing + public portal feed connector (SSRF-safe).
+- Orchestrator: fetch → filter → dedupe → `JobPosting` / `JobImport` audit → evaluate.
+
+## Milestone 2C — Gmail Job Alert Ingestion
+
+- Per-profile Google OAuth 2.0 (`gmail.readonly`); tokens in OS keyring `job-assistant-gmail-{profile_id}`.
+- Alert MIME parsing; public ATS links via connectors; LinkedIn/Naukri via Gemini from email (no login scraping).
+
+## Milestone 2D — Competition Analysis & Combined Priority Engine
+
+- Alembic `c2d4f8a91b03`: `applicant_count` / `applicant_count_is_estimate` on jobs; `priority_tier` / `priority_breakdown` on evaluations.
+- Weighted priority: match 45% · competition 25% · freshness 15% · location 10% · experience 5%.
+- Recalculate-priorities API + Jobs UI badges/breakdown.
+
+## Milestone 2E — Automation Control Center UI & Phase 2 E2E
+
+- `/discovery` Control Center: scheduler status badges, chip editors, sources manager with Gmail status, filterable run history.
+- Dashboard telemetry: high/very-high priority count, active schedules, jobs discovered today.
+- Mocked Phase 2 dual-profile E2E acceptance (`test_phase2_e2e.py`).
+- Docs refreshed for Phase 2 schema, APIs, and Gmail/ATS setup.
+
+## Known boundaries
+
+- Application tracking UI remains deferred; ownership enforcement exists in `application_service`.
+- Live Gemini / live Gmail calls are optional; default pytest suite is fully mocked.
+- Phase 3+ Playwright application automation is out of scope for Phase 2.

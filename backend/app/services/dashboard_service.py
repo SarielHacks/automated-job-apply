@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from datetime import datetime, timezone
+
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.models.discovery import ProfileSearchConfig
 from app.models.evaluation import ProfileJobEvaluation
 from app.models.job import JobPosting
 from app.models.job_import import JobImport
 from app.models.profile import CandidateProfile
 from app.schemas.dashboard import DashboardStats
+from app.services.priority_service import TIER_HIGH, TIER_VERY_HIGH
 
 
 def get_dashboard_stats(db: Session, profile_id: str | None = None) -> DashboardStats:
@@ -53,6 +57,34 @@ def get_dashboard_stats(db: Session, profile_id: str | None = None) -> Dashboard
         )
     ) or 0
 
+    priority_query = select(func.count()).select_from(ProfileJobEvaluation).where(
+        ProfileJobEvaluation.priority_tier.in_((TIER_VERY_HIGH, TIER_HIGH))
+    )
+    if profile_id:
+        priority_query = priority_query.where(ProfileJobEvaluation.profile_id == profile_id)
+    high_priority = db.scalar(priority_query) or 0
+
+    active_schedules = db.scalar(
+        select(func.count())
+        .select_from(ProfileSearchConfig)
+        .where(
+            ProfileSearchConfig.is_enabled.is_(True),
+            ProfileSearchConfig.is_paused.is_(False),
+        )
+    ) or 0
+
+    start_of_day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    jobs_today = db.scalar(
+        select(func.count())
+        .select_from(JobPosting)
+        .where(
+            or_(
+                JobPosting.first_discovered_at >= start_of_day,
+                JobPosting.created_at >= start_of_day,
+            )
+        )
+    ) or 0
+
     return DashboardStats(
         active_profiles=int(active_profiles),
         canonical_jobs=int(canonical_jobs),
@@ -61,4 +93,7 @@ def get_dashboard_stats(db: Session, profile_id: str | None = None) -> Dashboard
         unreviewed_imports=int(unreviewed_imports),
         reviewed_imports=int(reviewed_imports),
         confirmed_imports=int(confirmed_imports),
+        high_priority_opportunities=int(high_priority),
+        active_discovery_schedules=int(active_schedules),
+        jobs_discovered_today=int(jobs_today),
     )

@@ -53,6 +53,26 @@ export function DashboardOverview() {
           }
           loading={pending && !stats}
         />
+        <MetricCard
+          label="High / very-high priority"
+          value={stats?.high_priority_opportunities}
+          loading={pending && !stats}
+        />
+        <MetricCard
+          label="Active discovery schedules"
+          value={stats?.active_discovery_schedules}
+          loading={pending && !stats}
+        />
+        <MetricCard
+          label="Jobs discovered today"
+          value={stats?.jobs_discovered_today}
+          loading={pending && !stats}
+        />
+        <MetricCard
+          label="Confirmed imports"
+          value={stats?.confirmed_imports}
+          loading={pending && !stats}
+        />
       </div>
 
       <div className="flex flex-wrap gap-3">
@@ -64,16 +84,22 @@ export function DashboardOverview() {
           Add Job
         </button>
         <Link
+          href="/discovery"
+          className="rounded-md border border-emerald-600 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-900"
+        >
+          Automation Control Center
+        </Link>
+        <Link
           href="/profiles"
           className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-900"
         >
           Manage Profiles
         </Link>
         <Link
-          href="/resumes"
+          href="/jobs"
           className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-900"
         >
-          Tailor Resumes
+          Priority Jobs
         </Link>
         <button
           type="button"
@@ -89,7 +115,11 @@ export function DashboardOverview() {
         <Link href="/imports" className="underline underline-offset-2">
           Imports
         </Link>{" "}
-        page, or open confirmed roles under{" "}
+        page, configure Gmail on{" "}
+        <Link href="/profiles" className="underline underline-offset-2">
+          Profiles
+        </Link>
+        , or open confirmed roles under{" "}
         <Link href="/jobs" className="underline underline-offset-2">
           Jobs
         </Link>

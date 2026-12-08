@@ -15,3 +15,6 @@ class DashboardStats(BaseModel):
     unreviewed_imports: int
     reviewed_imports: int
     confirmed_imports: int
+    high_priority_opportunities: int = 0
+    active_discovery_schedules: int = 0
+    jobs_discovered_today: int = 0
