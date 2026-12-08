@@ -1,3 +1,5 @@
+import { GeminiSettingsCard } from "@/components/settings/gemini-settings-card";
+
 export default function SettingsPage() {
   return (
     <section>
@@ -5,6 +7,7 @@ export default function SettingsPage() {
       <p className="mt-2 max-w-2xl text-zinc-600">
         Gemini API keys belong in the operating system keyring, not in project files.
       </p>
+      <GeminiSettingsCard />
     </section>
   );
 }

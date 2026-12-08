@@ -1,9 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { abandonImport, listImports } from "@/lib/api";
+import {
+  abandonImport,
+  extractImportImages,
+  extractImportText,
+  extractImportUrl,
+  listImports,
+} from "@/lib/api";
 import type { JobImport } from "@/types/import";
 import { AddJobModal } from "@/components/imports/add-job-modal";
+import { ExtractionReviewDrawer } from "@/components/imports/extraction-review-drawer";
 
 function sourceBadgeClass(sourceType: string): string {
   if (sourceType === "image") return "bg-sky-100 text-sky-800";
@@ -15,6 +22,7 @@ function sourceBadgeClass(sourceType: string): string {
 function statusBadgeClass(status: string): string {
   if (status === "abandoned") return "bg-zinc-200 text-zinc-700";
   if (status === "confirmed") return "bg-emerald-100 text-emerald-800";
+  if (status === "reviewed") return "bg-emerald-100 text-emerald-800";
   return "bg-orange-100 text-orange-900";
 }
 
@@ -24,6 +32,7 @@ export function ImportHistory() {
   const [message, setMessage] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<JobImport | null>(null);
 
   async function refresh() {
     const loaded = await listImports();
@@ -62,13 +71,39 @@ export function ImportHistory() {
     }
   }
 
+  async function onExtract(item: JobImport) {
+    setBusyId(item.id);
+    setError(null);
+    try {
+      let updated: JobImport;
+      if (item.source_type === "text") {
+        updated = await extractImportText(item.id);
+      } else if (item.source_type === "url") {
+        updated = await extractImportUrl(item.id);
+      } else {
+        updated = await extractImportImages(item.id);
+      }
+      setMessage(`Extraction ${updated.extraction_status} for ${updated.id.slice(0, 8)}.`);
+      await refresh();
+      if (updated.extraction_status === "extracted") {
+        setReviewTarget(updated);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Extraction failed");
+      await refresh();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Imports</h1>
           <p className="mt-2 max-w-2xl text-zinc-600">
-            Manual job imports stay unlinked (`job_id=null`) until confirmation in a later milestone.
+            Extract with Gemini, review conflicts/evidence, then save corrections. Canonical jobs arrive in
+            Milestone 1F.
           </p>
         </div>
         <button
@@ -121,7 +156,14 @@ export function ImportHistory() {
                       </div>
                     ) : null}
                   </td>
-                  <td className="px-4 py-3 text-zinc-700">{item.extraction_status}</td>
+                  <td className="px-4 py-3 text-zinc-700">
+                    <div>{item.extraction_status}</div>
+                    {item.extraction_error ? (
+                      <div className="mt-1 max-w-48 text-xs text-red-600" title={item.extraction_error}>
+                        {item.extraction_error.slice(0, 80)}
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-3">
                     <span className={`rounded px-1.5 py-0.5 text-xs ${statusBadgeClass(item.review_status)}`}>
                       {item.review_status}
@@ -134,18 +176,39 @@ export function ImportHistory() {
                     {item.job_id ? item.job_id.slice(0, 8) : "null"}
                   </td>
                   <td className="px-4 py-3">
-                    {item.review_status !== "abandoned" ? (
-                      <button
-                        type="button"
-                        onClick={() => void onAbandon(item.id)}
-                        disabled={busyId === item.id}
-                        className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-50 disabled:opacity-50"
-                      >
-                        Cancel / archive
-                      </button>
-                    ) : (
-                      <span className="text-xs text-zinc-400">Archived</span>
-                    )}
+                    <div className="flex flex-col items-start gap-2">
+                      {item.review_status !== "abandoned" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void onExtract(item)}
+                            disabled={busyId === item.id}
+                            className="rounded-md bg-zinc-900 px-2 py-1 text-xs text-white disabled:opacity-50"
+                          >
+                            Extract with Gemini
+                          </button>
+                          {item.extraction_result ? (
+                            <button
+                              type="button"
+                              onClick={() => setReviewTarget(item)}
+                              className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-50"
+                            >
+                              Open review
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => void onAbandon(item.id)}
+                            disabled={busyId === item.id}
+                            className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-50 disabled:opacity-50"
+                          >
+                            Cancel / archive
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-xs text-zinc-400">Archived</span>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -160,6 +223,16 @@ export function ImportHistory() {
         onCreated={() => {
           void refresh();
           setMessage("Import saved locally.");
+        }}
+      />
+
+      <ExtractionReviewDrawer
+        open={Boolean(reviewTarget)}
+        jobImport={reviewTarget}
+        onClose={() => setReviewTarget(null)}
+        onSaved={(updated) => {
+          setMessage("Reviewed data saved. Original extraction audit preserved.");
+          setImports((current) => current.map((item) => (item.id === updated.id ? updated : item)));
         }}
       />
     </div>

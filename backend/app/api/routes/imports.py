@@ -1,4 +1,4 @@
-"""Manual job import routes (Milestone 1D foundation — no Gemini extraction yet)."""
+"""Manual job import + Gemini extraction/review routes (Milestone 1E)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from app.database import get_db
 from app.schemas.job_import import (
     JobImportCreate,
     JobImportRead,
+    JobImportReviewUpdate,
     JobImportTextAttach,
     JobImportUrlAttach,
 )
@@ -92,6 +93,46 @@ def attach_import_url(
 ) -> JobImportRead:
     try:
         job_import = import_service.attach_url(db, import_id, payload.url)
+    except (ImportNotFoundError, ImportServiceError) as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.post("/{import_id}/extract", response_model=JobImportRead)
+def extract_import_images(import_id: str, db: Session = Depends(get_db)) -> JobImportRead:
+    try:
+        job_import = import_service.extract_images(db, import_id)
+    except (ImportNotFoundError, ImportServiceError) as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.post("/{import_id}/extract-text", response_model=JobImportRead)
+def extract_import_text(import_id: str, db: Session = Depends(get_db)) -> JobImportRead:
+    try:
+        job_import = import_service.extract_text(db, import_id)
+    except (ImportNotFoundError, ImportServiceError) as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.post("/{import_id}/extract-url", response_model=JobImportRead)
+def extract_import_url(import_id: str, db: Session = Depends(get_db)) -> JobImportRead:
+    try:
+        job_import = import_service.extract_url(db, import_id)
+    except (ImportNotFoundError, ImportServiceError) as exc:
+        raise _http_for_service(exc) from exc
+    return import_service.to_import_read(job_import)
+
+
+@router.patch("/{import_id}/review", response_model=JobImportRead)
+def review_import(
+    import_id: str,
+    payload: JobImportReviewUpdate,
+    db: Session = Depends(get_db),
+) -> JobImportRead:
+    try:
+        job_import = import_service.save_review(db, import_id, payload)
     except (ImportNotFoundError, ImportServiceError) as exc:
         raise _http_for_service(exc) from exc
     return import_service.to_import_read(job_import)

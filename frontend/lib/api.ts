@@ -1,4 +1,9 @@
-import type { ImportSourceType, JobImport } from "@/types/import";
+import type {
+  GeminiStatus,
+  ImportSourceType,
+  JobImport,
+  JobImportReviewUpdate,
+} from "@/types/import";
 import type {
   AtsScoreResult,
   OptimizeResumeResult,
@@ -127,4 +132,40 @@ export function attachImportUrl(importId: string, url: string): Promise<JobImpor
 
 export function abandonImport(importId: string): Promise<JobImport> {
   return request<JobImport>(`/imports/${importId}`, { method: "DELETE" });
+}
+
+export function extractImportImages(importId: string): Promise<JobImport> {
+  return request<JobImport>(`/imports/${importId}/extract`, { method: "POST" });
+}
+
+export function extractImportText(importId: string): Promise<JobImport> {
+  return request<JobImport>(`/imports/${importId}/extract-text`, { method: "POST" });
+}
+
+export function extractImportUrl(importId: string): Promise<JobImport> {
+  return request<JobImport>(`/imports/${importId}/extract-url`, { method: "POST" });
+}
+
+export function reviewImport(importId: string, payload: JobImportReviewUpdate): Promise<JobImport> {
+  return request<JobImport>(`/imports/${importId}/review`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getGeminiStatus(): Promise<GeminiStatus> {
+  return request<GeminiStatus>("/settings/gemini-status");
+}
+
+export function saveGeminiKey(api_key: string): Promise<GeminiStatus> {
+  return request<GeminiStatus>("/settings/gemini-key", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ api_key }),
+  });
+}
+
+export function deleteGeminiKey(): Promise<GeminiStatus> {
+  return request<GeminiStatus>("/settings/gemini-key", { method: "DELETE" });
 }

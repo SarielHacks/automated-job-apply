@@ -81,7 +81,12 @@ def _meta_path(import_id: str) -> Path:
 
 
 def _empty_meta() -> dict[str, Any]:
-    return {"source_text": None, "files": []}
+    return {
+        "source_text": None,
+        "files": [],
+        "user_corrections": None,
+        "extraction_error": None,
+    }
 
 
 def _read_meta(import_id: str) -> dict[str, Any]:
@@ -97,9 +102,17 @@ def _read_meta(import_id: str) -> dict[str, Any]:
     files = payload.get("files")
     if not isinstance(files, list):
         files = []
+    corrections = payload.get("user_corrections")
+    if corrections is not None and not isinstance(corrections, dict):
+        corrections = None
+    error = payload.get("extraction_error")
+    if error is not None and not isinstance(error, str):
+        error = str(error)
     return {
         "source_text": payload.get("source_text") if isinstance(payload.get("source_text"), str) else None,
         "files": files,
+        "user_corrections": corrections,
+        "extraction_error": error,
     }
 
 
@@ -158,6 +171,8 @@ def to_import_read(job_import: JobImport) -> JobImportRead:
         artifacts=artifacts,
         image_count=len(artifacts),
         processed_total_bytes=processed_total,
+        user_corrections=meta.get("user_corrections"),
+        extraction_error=meta.get("extraction_error"),
     )
 
 
@@ -391,3 +406,292 @@ def abandon_import(db: Session, import_id: str) -> JobImport:
     # Soft check: abandoning must not require a JobPosting to exist.
     _ = job_count_before
     return job_import
+
+
+def _active_profile_summaries(db: Session) -> list[dict[str, Any]]:
+    from app.models.profile import CandidateProfile
+
+    rows = list(
+        db.scalars(select(CandidateProfile).where(CandidateProfile.is_active.is_(True))).all()
+    )
+    return [
+        {
+            "id": row.id,
+            "name": row.name,
+            "profile_name": row.profile_name,
+            "target_roles": list(row.target_roles or []),
+            "core_skills": list(row.core_skills or []),
+        }
+        for row in rows
+    ]
+
+
+def _validate_profile_recommendation(
+    db: Session,
+    extraction: Any,
+) -> dict[str, Any] | None:
+    """Nullify recommended_profile_id when it is missing/inactive; never trust raw model IDs."""
+    from app.models.profile import CandidateProfile
+
+    match = getattr(extraction, "profile_match", None)
+    if match is None:
+        return None
+
+    payload = match.model_dump() if hasattr(match, "model_dump") else dict(match)
+    recommended = payload.get("recommended_profile_id")
+    if recommended:
+        profile = db.get(CandidateProfile, recommended)
+        if profile is None or not profile.is_active:
+            payload["recommended_profile_id"] = None
+            payload["match_reason"] = (
+                f"{payload.get('match_reason') or ''} "
+                "(recommended_profile_id rejected: unknown or inactive profile)"
+            ).strip()
+            payload["validation_rejected"] = True
+        else:
+            payload["validation_rejected"] = False
+    else:
+        payload["validation_rejected"] = False
+    return payload
+
+
+def _persist_extraction_success(
+    db: Session,
+    job_import: JobImport,
+    extraction: Any,
+) -> JobImport:
+    from app.ai.schemas.job_extraction import JobExtraction
+
+    if not isinstance(extraction, JobExtraction):
+        extraction = JobExtraction.model_validate(extraction)
+
+    recommendation = _validate_profile_recommendation(db, extraction)
+    # Preserve raw extraction; keep validated recommendation separately.
+    raw = extraction.model_dump()
+    if recommendation is not None and raw.get("profile_match") is not None:
+        raw["profile_match"] = {
+            **raw["profile_match"],
+            "recommended_profile_id": recommendation.get("recommended_profile_id"),
+        }
+
+    job_import.extraction_result = raw
+    job_import.profile_recommendation = recommendation
+    job_import.extraction_status = "extracted"
+    # Never create JobPosting during extraction (1F owns confirm/dedupe).
+    job_import.job_id = job_import.job_id  # unchanged; remains null for unconfirmed imports
+
+    meta = _read_meta(job_import.id)
+    meta["extraction_error"] = None
+    _write_meta(job_import.id, meta)
+
+    audit_path = _import_root(job_import.id) / "extraction.json"
+    _write_bytes_resilient(
+        audit_path,
+        json.dumps(
+            {
+                "extraction_result": raw,
+                "profile_recommendation": recommendation,
+            },
+            indent=2,
+            ensure_ascii=False,
+        ).encode("utf-8"),
+    )
+
+    db.commit()
+    db.refresh(job_import)
+    return job_import
+
+
+def _persist_extraction_failure(db: Session, job_import: JobImport, error: str) -> JobImport:
+    job_import.extraction_status = "failed"
+    # Do not wipe a prior successful extraction_result if re-extract fails; only mark failed.
+    meta = _read_meta(job_import.id)
+    meta["extraction_error"] = error
+    _write_meta(job_import.id, meta)
+    db.commit()
+    db.refresh(job_import)
+    return job_import
+
+
+def _load_processed_images(import_id: str) -> list[tuple[bytes, str]]:
+    meta = _read_meta(import_id)
+    images: list[tuple[bytes, str]] = []
+    for item in meta.get("files") or []:
+        if not isinstance(item, dict):
+            continue
+        filename = item.get("processed_filename")
+        if not filename:
+            continue
+        path = _import_root(import_id) / "processed" / str(filename)
+        if not path.exists():
+            continue
+        content = _windows_long_path(path).read_bytes()
+        kind = str(filename).rsplit(".", 1)[-1].lower()
+        mime = {
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "png": "image/png",
+            "webp": "image/webp",
+        }.get(kind, "application/octet-stream")
+        images.append((content, mime))
+    return images
+
+
+def _basic_fetch_url_text(url: str) -> str:
+    """
+    Placeholder/basic page text fetch for Milestone 1E.
+
+    Full SSRF-safe 3-tier ATS/Playwright connectors arrive in Milestone 1F.
+    """
+    import re
+    from urllib.parse import urlparse
+
+    import httpx
+
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ImportServiceError("Only http and https URLs can be fetched.")
+    host = (parsed.hostname or "").lower()
+    if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
+        raise ImportServiceError("Refusing to fetch localhost/loopback URLs.")
+
+    try:
+        response = httpx.get(
+            url,
+            follow_redirects=True,
+            timeout=15.0,
+            headers={"User-Agent": "job-assistant-local/1E"},
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise ImportServiceError(f"Unable to fetch URL content: {exc}") from exc
+
+    if response.status_code in {401, 403, 429}:
+        raise ImportServiceError(
+            f"URL fetch blocked with HTTP {response.status_code}. "
+            "Use screenshot upload or paste text instead (full connectors arrive in 1F)."
+        )
+    if response.status_code >= 400:
+        raise ImportServiceError(f"URL fetch failed with HTTP {response.status_code}.")
+
+    text = response.text or ""
+    text = re.sub(r"(?is)<script[^>]*>.*?</script>", " ", text)
+    text = re.sub(r"(?is)<style[^>]*>.*?</style>", " ", text)
+    text = re.sub(r"(?is)<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:50_000]
+
+
+def extract_images(db: Session, import_id: str) -> JobImport:
+    from app.ai.gemini_client import GeminiClientError, extract_from_images
+
+    job_import = get_import(db, import_id)
+    if job_import.review_status == "abandoned":
+        raise ImportServiceError("Cannot extract an abandoned import.")
+    images = _load_processed_images(import_id)
+    if not images:
+        raise ImportServiceError("No processed images are attached to this import.")
+
+    profiles = _active_profile_summaries(db)
+    try:
+        extraction = extract_from_images(images, profiles)
+        return _persist_extraction_success(db, job_import, extraction)
+    except GeminiClientError as exc:
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise ImportServiceError(str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise ImportServiceError(f"Extraction failed: {exc}") from exc
+
+
+def extract_text(db: Session, import_id: str) -> JobImport:
+    from app.ai.gemini_client import GeminiClientError, extract_from_text
+
+    job_import = get_import(db, import_id)
+    if job_import.review_status == "abandoned":
+        raise ImportServiceError("Cannot extract an abandoned import.")
+    meta = _read_meta(import_id)
+    text = meta.get("source_text")
+    if not text:
+        raise ImportServiceError("No pasted text is attached to this import.")
+
+    profiles = _active_profile_summaries(db)
+    try:
+        extraction = extract_from_text(str(text), profiles)
+        return _persist_extraction_success(db, job_import, extraction)
+    except GeminiClientError as exc:
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise ImportServiceError(str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise ImportServiceError(f"Extraction failed: {exc}") from exc
+
+
+def extract_url(db: Session, import_id: str) -> JobImport:
+    from app.ai.gemini_client import GeminiClientError, extract_from_url_text
+
+    job_import = get_import(db, import_id)
+    if job_import.review_status == "abandoned":
+        raise ImportServiceError("Cannot extract an abandoned import.")
+    if not job_import.source_url:
+        raise ImportServiceError("No source URL is attached to this import.")
+
+    profiles = _active_profile_summaries(db)
+    try:
+        page_text = _basic_fetch_url_text(job_import.source_url)
+        extraction = extract_from_url_text(job_import.source_url, page_text, profiles)
+        return _persist_extraction_success(db, job_import, extraction)
+    except ImportServiceError as exc:
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise
+    except GeminiClientError as exc:
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise ImportServiceError(str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        _persist_extraction_failure(db, job_import, str(exc))
+        raise ImportServiceError(f"Extraction failed: {exc}") from exc
+
+
+def save_review(db: Session, import_id: str, payload: Any) -> JobImport:
+    """
+    Save user-corrected fields and selected profile.
+
+    Preserves original extraction_result audit history; stores corrections separately.
+    Does not create JobPosting rows (deferred to Milestone 1F confirm/dedupe).
+    """
+    from app.models.job import JobPosting
+    from app.models.profile import CandidateProfile
+    from app.schemas.job_import import JobImportReviewUpdate
+
+    job_import = get_import(db, import_id)
+    if job_import.review_status == "abandoned":
+        raise ImportServiceError("Cannot review an abandoned import.")
+    if not job_import.extraction_result:
+        raise ImportServiceError("Run extraction before saving review corrections.")
+
+    review = (
+        payload
+        if isinstance(payload, JobImportReviewUpdate)
+        else JobImportReviewUpdate.model_validate(payload)
+    )
+
+    if review.selected_profile_id:
+        profile = db.get(CandidateProfile, review.selected_profile_id)
+        if profile is None or not profile.is_active:
+            raise ImportServiceError("selected_profile_id must reference an active candidate profile.")
+
+    corrections = review.model_dump()
+    meta = _read_meta(import_id)
+    meta["user_corrections"] = corrections
+    _write_meta(import_id, meta)
+
+    before_job_id = job_import.job_id
+    job_import.review_status = "reviewed"
+    db.commit()
+    db.refresh(job_import)
+
+    # Milestone 1E never creates or links JobPosting rows.
+    if job_import.job_id != before_job_id:
+        raise ImportServiceError("Review must not alter job_id.")
+    _ = JobPosting  # imported for explicit non-creation guarantee in tests
+    return job_import
+

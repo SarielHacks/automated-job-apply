@@ -67,6 +67,27 @@ class ImportArtifactRead(BaseModel):
     source_hint: Optional[str] = None
 
 
+class JobImportReviewUpdate(BaseModel):
+    """User corrections saved during extraction review (Milestone 1E)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job_title: Optional[str] = None
+    company_name: Optional[str] = None
+    location: Optional[str] = None
+    experience_required: Optional[str] = None
+    required_skills: list[str] = Field(default_factory=list)
+    preferred_skills: list[str] = Field(default_factory=list)
+    education: Optional[str] = None
+    salary_range: Optional[str] = None
+    employment_type: Optional[str] = None
+    job_description: Optional[str] = None
+    recruiter_email: Optional[str] = None
+    application_url: Optional[str] = None
+    posting_date: Optional[str] = None
+    selected_profile_id: Optional[str] = None
+
+
 class JobImportRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -85,3 +106,6 @@ class JobImportRead(BaseModel):
     artifacts: list[ImportArtifactRead] = Field(default_factory=list)
     image_count: int = 0
     processed_total_bytes: int = 0
+    user_corrections: Optional[dict[str, Any]] = None
+    extraction_error: Optional[str] = None
+

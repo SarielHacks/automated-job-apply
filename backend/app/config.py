@@ -2,7 +2,9 @@
 
 Database files live at the repository root (`./data/database`), resolved from
 this file so the path does not depend on the process working directory.
-Gemini model identifiers and API keys are not configured here.
+
+Gemini API keys are stored in the OS keyring (never in .env / source).
+Model IDs are configurable via environment without hardcoding in business logic.
 """
 
 from __future__ import annotations
@@ -20,6 +22,18 @@ DEFAULT_IMPORTS_DIR = DATA_DIR / "imports"
 MAX_RESUME_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_IMPORT_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
 MAX_IMPORT_PROCESSED_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MB inline payload safeguard
+
+# OS keyring identifiers for the Gemini API key (no secret values here).
+KEYRING_SERVICE_NAME = "job-assistant"
+KEYRING_GEMINI_USERNAME = "gemini-api-key"
+
+# Configurable model ID — override with GEMINI_MODEL_ID without touching business logic.
+DEFAULT_GEMINI_MODEL_ID = "gemini-3.5-flash-lite"
+
+
+def resolve_gemini_model_id() -> str:
+    return os.environ.get("GEMINI_MODEL_ID", DEFAULT_GEMINI_MODEL_ID).strip() or DEFAULT_GEMINI_MODEL_ID
+
 
 
 def resolve_database_path() -> Path:

@@ -1,2 +1,1 @@
-"""Reserved directory module. Behavior for this area is not part of Milestone 1A."""
-
+"""AI integration package. Gemini SDK imports stay inside gemini_client.py."""
