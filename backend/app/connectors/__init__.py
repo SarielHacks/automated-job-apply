@@ -1,8 +1,10 @@
 """ATS connectors package."""
 
-from app.connectors.ashby import AshbyConnector
-from app.connectors.greenhouse import GreenhouseConnector
-from app.connectors.lever import LeverConnector
+from app.connectors.ashby import AshbyConnector, list_ashby_board_jobs
+from app.connectors.base import DiscoveredJob
+from app.connectors.greenhouse import GreenhouseConnector, list_greenhouse_board_jobs
+from app.connectors.lever import LeverConnector, list_lever_board_jobs
+from app.connectors.portal_feed import PortalFeedConnector, list_portal_feed_jobs
 
 
 def detect_connector(url: str):
@@ -15,7 +17,13 @@ def detect_connector(url: str):
 
 __all__ = [
     "AshbyConnector",
+    "DiscoveredJob",
     "GreenhouseConnector",
     "LeverConnector",
+    "PortalFeedConnector",
     "detect_connector",
+    "list_ashby_board_jobs",
+    "list_greenhouse_board_jobs",
+    "list_lever_board_jobs",
+    "list_portal_feed_jobs",
 ]

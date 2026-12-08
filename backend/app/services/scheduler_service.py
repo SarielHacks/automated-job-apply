@@ -178,10 +178,10 @@ class SchedulerService:
         )
 
     def trigger_manual_run(self, db: Session, profile_id: str):
-        """Execute the 2A discovery stub immediately and update schedule timestamps."""
+        """Execute discovery orchestrator immediately and update schedule timestamps."""
         self.ensure_running()
         discovery_service.get_or_create_search_config(db, profile_id)
-        log = discovery_service.run_discovery_stub(db, profile_id, trigger_type="manual")
+        log = discovery_service.run_discovery_for_profile(db, profile_id, trigger_type="manual")
         next_run = self._job_next_run(profile_id)
         discovery_service.sync_schedule_timestamps(
             db,
@@ -225,14 +225,14 @@ scheduler_service = SchedulerService()
 
 
 def scheduled_discovery_job(profile_id: str) -> None:
-    """APScheduler entrypoint — stub run for 2A (no live crawling yet)."""
+    """APScheduler entrypoint — runs the Milestone 2B discovery orchestrator."""
     db = SessionLocal()
     try:
         config = discovery_service.get_or_create_search_config(db, profile_id)
         if not config.is_enabled or config.is_paused:
             logger.info("Skipping scheduled discovery for %s (disabled/paused).", profile_id)
             return
-        discovery_service.run_discovery_stub(db, profile_id, trigger_type="scheduled")
+        discovery_service.run_discovery_for_profile(db, profile_id, trigger_type="scheduled")
         next_run = scheduler_service._job_next_run(profile_id)
         discovery_service.sync_schedule_timestamps(
             db,
@@ -251,7 +251,7 @@ def scheduled_discovery_job(profile_id: str) -> None:
                 profile_id=profile_id,
                 trigger_type="scheduled",
                 status="failed",
-                error_message="Scheduled discovery stub failed.",
+                error_message="Scheduled discovery orchestrator failed.",
             )
         except Exception:  # noqa: BLE001
             logger.exception("Could not persist failed DiscoveryRunLog for %s", profile_id)

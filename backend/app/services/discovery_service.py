@@ -221,27 +221,289 @@ def complete_run_log(
     return log
 
 
+def _normalize_token(value: str) -> str:
+    return "".join(ch for ch in value.lower() if ch.isalnum() or ch.isspace()).strip()
+
+
+def resolve_search_filters(
+    profile: CandidateProfile,
+    config: ProfileSearchConfig,
+) -> dict[str, Any]:
+    """Keywords/locations fall back to profile target_roles / location_preferences."""
+    keywords = [str(k).strip() for k in (config.keywords or []) if str(k).strip()]
+    if not keywords:
+        keywords = [str(k).strip() for k in (profile.target_roles or []) if str(k).strip()]
+    locations = [str(k).strip() for k in (config.locations or []) if str(k).strip()]
+    if not locations:
+        locations = [str(k).strip() for k in (profile.location_preferences or []) if str(k).strip()]
+    work_modes = [str(k).strip().lower() for k in (config.work_modes or []) if str(k).strip()]
+    return {
+        "keywords": keywords,
+        "locations": locations,
+        "work_modes": work_modes,
+        "min_match_score": float(config.min_match_score or DEFAULT_MIN_MATCH_SCORE),
+    }
+
+
+def job_matches_filters(
+    job: Any,
+    *,
+    keywords: list[str],
+    locations: list[str],
+    work_modes: list[str],
+) -> bool:
+    """Deterministic keyword / location / work-mode gate before persist/evaluate."""
+    from app.connectors.base import DiscoveredJob
+
+    if not isinstance(job, DiscoveredJob):
+        return False
+
+    haystack = " ".join(
+        part
+        for part in (
+            job.job_title,
+            job.company_name,
+            job.location,
+            job.job_description,
+            " ".join(job.required_skills or []),
+            " ".join(job.preferred_skills or []),
+        )
+        if part
+    ).lower()
+
+    if keywords:
+        keyword_hit = False
+        for keyword in keywords:
+            needle = keyword.lower().strip()
+            if not needle:
+                continue
+            if needle in haystack or _normalize_token(needle) in _normalize_token(haystack):
+                keyword_hit = True
+                break
+        if not keyword_hit:
+            return False
+
+    if locations:
+        loc = (job.location or "").lower()
+        desc = (job.job_description or "").lower()
+        location_hit = any(
+            location.lower() in loc or location.lower() in desc for location in locations
+        )
+        remote_hit = any(location.lower() == "remote" for location in locations) and (
+            (job.work_mode or "").lower() == "remote"
+        )
+        if not (location_hit or remote_hit):
+            return False
+
+    if work_modes:
+        mode = (job.work_mode or "").lower()
+        if mode and mode not in {m.lower() for m in work_modes}:
+            return False
+    return True
+
+
+def fetch_jobs_for_source(source: DiscoverySource) -> list[Any]:
+    """Dispatch to the appropriate board/portal connector (all via SSRF-safe HTTP)."""
+    from app.connectors.ashby import list_ashby_board_jobs
+    from app.connectors.greenhouse import list_greenhouse_board_jobs
+    from app.connectors.lever import list_lever_board_jobs
+    from app.connectors.portal_feed import list_portal_feed_jobs
+
+    identifier = (source.identifier or "").strip()
+    if not identifier:
+        raise DiscoveryServiceError(f"Discovery source '{source.name}' has an empty identifier.")
+
+    if source.source_type == "greenhouse_board":
+        return list_greenhouse_board_jobs(identifier)
+    if source.source_type == "lever_board":
+        return list_lever_board_jobs(identifier)
+    if source.source_type == "ashby_board":
+        return list_ashby_board_jobs(identifier)
+    if source.source_type == "portal_feed":
+        return list_portal_feed_jobs(identifier)
+    if source.source_type == "gmail_alerts":
+        # Milestone 2C — intentionally skipped in 2B.
+        return []
+    raise DiscoveryServiceError(f"Unsupported discovery source_type: {source.source_type}")
+
+
+def _import_source_type(discovery_source_type: str) -> str:
+    if discovery_source_type == "portal_feed":
+        return "portal"
+    return "ats"
+
+
+def _create_discovery_import_audit(
+    db: Session,
+    *,
+    job_id: str,
+    source: DiscoverySource,
+    discovered: Any,
+) -> None:
+    from app.models.base import new_uuid, utcnow
+    from app.models.job_import import JobImport
+
+    job_import = JobImport(
+        id=new_uuid(),
+        job_id=job_id,
+        source_type=_import_source_type(source.source_type),
+        source_url=getattr(discovered, "canonical_url", None) or source.identifier,
+        original_files_path=None,
+        extraction_result={
+            "discovery_source_id": source.id,
+            "discovery_source_type": source.source_type,
+            "discovered_job": discovered.model_dump() if hasattr(discovered, "model_dump") else {},
+        },
+        extraction_status="extracted",
+        review_status="confirmed",
+        profile_recommendation=None,
+        confirmed_at=utcnow(),
+    )
+    db.add(job_import)
+    db.commit()
+
+
+def ingest_discovered_job(
+    db: Session,
+    *,
+    profile_id: str,
+    source: DiscoverySource,
+    discovered: Any,
+    min_match_score: float,
+) -> dict[str, Any]:
+    """Dedupe → JobPosting → JobImport audit → ProfileJobEvaluation (if score gate passes)."""
+    from app.services import evaluation_service, job_service
+    from app.services.duplicate_service import find_global_duplicate
+
+    match = find_global_duplicate(
+        db,
+        company_name=discovered.company_name,
+        job_title=discovered.job_title,
+        location=discovered.location,
+        canonical_url=discovered.canonical_url,
+        source_job_id=discovered.source_job_id,
+    )
+    created_job = False
+    if match is None:
+        job = job_service.create_job_posting(db, **discovered.to_job_create_kwargs())
+        created_job = True
+    else:
+        job = match.job
+
+    _create_discovery_import_audit(db, job_id=job.id, source=source, discovered=discovered)
+
+    profile = db.get(CandidateProfile, profile_id)
+    if profile is None:
+        raise DiscoveryNotFoundError(f"Profile {profile_id} not found.")
+
+    evaluation_created = False
+    scored = evaluation_service.score_profile_against_job(db, profile, job)
+    if float(scored["match_score"]) >= float(min_match_score):
+        _evaluation, evaluation_created = evaluation_service.create_or_get_evaluation(
+            db,
+            profile_id=profile_id,
+            job_id=job.id,
+        )
+    return {
+        "job_id": job.id,
+        "created_job": created_job,
+        "evaluation_created": evaluation_created,
+        "match_score": scored["match_score"],
+    }
+
+
+def run_discovery_for_profile(
+    db: Session,
+    profile_id: str,
+    *,
+    trigger_type: str = "manual",
+) -> DiscoveryRunLog:
+    """Milestone 2B orchestrator: fetch boards/portals → filter → dedupe → evaluate."""
+    profile = _require_profile(db, profile_id)
+    config = get_or_create_search_config(db, profile_id)
+    filters = resolve_search_filters(profile, config)
+    log = create_run_log(db, profile_id=profile_id, trigger_type=trigger_type, status="running")
+
+    sources = [
+        source
+        for source in list_sources(db, active_only=True)
+        if source.source_type != "gmail_alerts"
+    ]
+
+    jobs_fetched = 0
+    jobs_new = 0
+    jobs_duplicate = 0
+    errors: list[str] = []
+
+    if not sources:
+        return complete_run_log(
+            db,
+            log.id,
+            status="completed",
+            jobs_fetched=0,
+            jobs_new=0,
+            jobs_duplicate=0,
+            error_message="No active ATS/portal discovery sources configured.",
+        )
+
+    for source in sources:
+        try:
+            discovered_jobs = fetch_jobs_for_source(source)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{source.name}: {exc}")
+            continue
+
+        jobs_fetched += len(discovered_jobs)
+        for discovered in discovered_jobs:
+            if not job_matches_filters(
+                discovered,
+                keywords=filters["keywords"],
+                locations=filters["locations"],
+                work_modes=filters["work_modes"],
+            ):
+                continue
+            try:
+                result = ingest_discovered_job(
+                    db,
+                    profile_id=profile_id,
+                    source=source,
+                    discovered=discovered,
+                    min_match_score=filters["min_match_score"],
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{source.name}/{discovered.job_title}: {exc}")
+                continue
+            if result["created_job"]:
+                jobs_new += 1
+            else:
+                jobs_duplicate += 1
+
+    if errors and (jobs_new or jobs_duplicate or jobs_fetched):
+        status = "partial_error"
+    elif errors and not (jobs_new or jobs_duplicate or jobs_fetched):
+        status = "failed"
+    else:
+        status = "completed"
+
+    return complete_run_log(
+        db,
+        log.id,
+        status=status,
+        jobs_fetched=jobs_fetched,
+        jobs_new=jobs_new,
+        jobs_duplicate=jobs_duplicate,
+        error_message="; ".join(errors)[:4000] if errors else None,
+    )
+
+
 def run_discovery_stub(
     db: Session,
     profile_id: str,
     *,
     trigger_type: str = "manual",
 ) -> DiscoveryRunLog:
-    """Milestone 2A placeholder: record a completed DiscoveryRunLog without crawling.
-
-    Milestones 2B+ will replace this with the real ATS/portal/Gmail orchestrator.
-    """
-    get_or_create_search_config(db, profile_id)
-    log = create_run_log(db, profile_id=profile_id, trigger_type=trigger_type, status="running")
-    return complete_run_log(
-        db,
-        log.id,
-        status="completed",
-        jobs_fetched=0,
-        jobs_new=0,
-        jobs_duplicate=0,
-        error_message=None,
-    )
+    """Backward-compatible alias — Milestone 2B uses the real orchestrator."""
+    return run_discovery_for_profile(db, profile_id, trigger_type=trigger_type)
 
 
 def sync_schedule_timestamps(

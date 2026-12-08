@@ -1,17 +1,77 @@
-"""Ashby public job posting connector (Tier 1)."""
+"""Ashby public job posting connector (Tier 1 single-job + board listing)."""
 
 from __future__ import annotations
 
 import re
-from urllib.parse import urlparse
+from typing import Any
 
-from app.connectors.base import ConnectorJobPayload
+from app.connectors.base import ConnectorJobPayload, DiscoveredJob, infer_work_mode, strip_html
 from app.utils.url_security import ManualFallbackRequiredError, UnsafeUrlError, safe_http_get
 
 ASHBY_RE = re.compile(
     r"(?:https?://)?jobs\.ashbyhq\.com/(?P<company>[^/]+)/(?P<job_id>[0-9a-fA-F-]{8,})",
     re.IGNORECASE,
 )
+
+
+def _board_api_url(board_name: str) -> str:
+    name = board_name.strip().strip("/")
+    return f"https://api.ashbyhq.com/posting-api/job-board/{name}?includeCompensation=true"
+
+
+def _http_get_json(url: str) -> Any:
+    response = safe_http_get(url)
+    if response.status_code in {401, 403, 429}:
+        raise ManualFallbackRequiredError(
+            f"Ashby API blocked with HTTP {response.status_code}.",
+            status_code=response.status_code,
+        )
+    if response.status_code >= 400:
+        raise UnsafeUrlError(f"Ashby API returned HTTP {response.status_code}.")
+    return response.json()
+
+
+def list_ashby_board_jobs(board_name: str) -> list[DiscoveredJob]:
+    """Fetch all public Ashby board listings (SSRF-validated)."""
+    payload = _http_get_json(_board_api_url(board_name))
+    jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(jobs, list):
+        raise UnsafeUrlError("Unexpected Ashby job board payload.")
+
+    company = board_name.replace("-", " ").title()
+    discovered: list[DiscoveredJob] = []
+    for item in jobs:
+        if not isinstance(item, dict):
+            continue
+        job_id = item.get("id")
+        title = item.get("title")
+        if not job_id or not title:
+            continue
+        description = strip_html(item.get("descriptionPlain") or item.get("descriptionHtml"))
+        location = item.get("location")
+        employment_type = item.get("employmentType")
+        workplace = item.get("workplaceType") or item.get("isRemote")
+        workplace_text = "remote" if workplace is True else str(workplace or "")
+        discovered.append(
+            DiscoveredJob(
+                source_job_id=f"ashby:{board_name}:{job_id}",
+                canonical_url=item.get("jobUrl"),
+                company_name=company,
+                job_title=str(title),
+                location=location if isinstance(location, str) else None,
+                work_mode=infer_work_mode(
+                    location if isinstance(location, str) else None,
+                    workplace_text,
+                    employment_type,
+                    description,
+                ),
+                employment_type=employment_type if isinstance(employment_type, str) else None,
+                job_description=description,
+                posting_date=str(item.get("publishedAt") or item.get("updatedAt") or "") or None,
+                raw_payload=item,
+            )
+        )
+    return discovered
 
 
 class AshbyConnector:
@@ -23,21 +83,10 @@ class AshbyConnector:
     def fetch(self, url: str) -> ConnectorJobPayload:
         match = ASHBY_RE.search(url)
         if not match:
-            # Some Ashby URLs are /company only — not enough for a job payload.
             raise UnsafeUrlError("Unable to parse Ashby company/job id from URL.")
         company = match.group("company")
         job_id = match.group("job_id")
-        # Public JSON endpoint used by Ashby hosted boards.
-        api_url = f"https://api.ashbyhq.com/posting-api/job-board/{company}?includeCompensation=true"
-        response = safe_http_get(api_url)
-        if response.status_code in {401, 403, 429}:
-            raise ManualFallbackRequiredError(
-                f"Ashby API blocked with HTTP {response.status_code}.",
-                status_code=response.status_code,
-            )
-        if response.status_code >= 400:
-            raise UnsafeUrlError(f"Ashby API returned HTTP {response.status_code}.")
-        payload = response.json()
+        payload = _http_get_json(_board_api_url(company))
         jobs = payload.get("jobs") if isinstance(payload, dict) else None
         if not isinstance(jobs, list):
             raise UnsafeUrlError("Unexpected Ashby job board payload.")
@@ -51,10 +100,7 @@ class AshbyConnector:
         if selected is None:
             raise UnsafeUrlError("Ashby job id was not found on the public board.")
 
-        description = selected.get("descriptionPlain") or selected.get("descriptionHtml") or ""
-        if description:
-            description = re.sub(r"<[^>]+>", " ", str(description))
-            description = re.sub(r"\s+", " ", description).strip()
+        description = strip_html(selected.get("descriptionPlain") or selected.get("descriptionHtml"))
 
         return ConnectorJobPayload(
             source_type="ats",
@@ -69,3 +115,5 @@ class AshbyConnector:
             raw=selected,
         )
 
+    def list_board(self, board_name: str) -> list[DiscoveredJob]:
+        return list_ashby_board_jobs(board_name)

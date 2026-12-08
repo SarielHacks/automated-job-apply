@@ -142,7 +142,10 @@ export function DiscoveryControlPanel() {
 
       op.then(async (result) => {
         if (action === "run") {
-          setMessage(`Manual run ${(result as DiscoveryRunLog).status}.`);
+          const log = result as DiscoveryRunLog;
+          setMessage(
+            `Run ${log.status}: fetched ${log.jobs_fetched}, new ${log.jobs_new}, duplicates ${log.jobs_duplicate}.`,
+          );
           const [nextConfig, nextLogs] = await Promise.all([
             getProfileSearchConfig(profileId),
             listDiscoveryLogs(profileId),
@@ -281,7 +284,9 @@ export function DiscoveryControlPanel() {
       <section className="space-y-3 rounded-lg border border-zinc-200 bg-white p-5">
         <h2 className="text-lg font-semibold tracking-tight">Scheduler controls</h2>
         <p className="text-sm text-zinc-600">
-          Milestone 2A records DiscoveryRunLog stubs only — live ATS/Gmail crawling arrives in 2B/2C.
+          Run Now fetches active Greenhouse / Lever / Ashby boards and portal feeds, filters by your
+          search config, dedupes into canonical jobs, and writes evaluation + run-log counts. Gmail
+          alerts arrive in Milestone 2C.
         </p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="rounded-md bg-zinc-900 px-3 py-2 text-sm text-white" onClick={() => runControl("start")} disabled={!profileId || pending}>
