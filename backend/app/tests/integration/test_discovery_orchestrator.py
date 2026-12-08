@@ -164,7 +164,7 @@ async def test_discovery_orchestrator_dedupes_and_creates_evaluations(
         _job("Sales Manager", location="Austin", work_mode="onsite"),  # filtered out
     ]
 
-    def _fake_fetch(src):  # noqa: ANN001
+    def _fake_fetch(src, db=None, profile_id=None):  # noqa: ANN001
         assert src.identifier == "acme"
         return listings
 
@@ -213,7 +213,7 @@ async def test_discovery_partial_error_when_one_source_fails(
         json={"keywords": ["DevOps"], "locations": ["Remote"], "work_modes": ["remote"], "min_match_score": 30},
     )
 
-    def _fake_fetch(src):  # noqa: ANN001
+    def _fake_fetch(src, db=None, profile_id=None):  # noqa: ANN001
         if src.identifier == "bad":
             raise RuntimeError("board unavailable")
         return [_job("DevOps Engineer", company="GoodCo")]
@@ -227,11 +227,11 @@ async def test_discovery_partial_error_when_one_source_fails(
     assert payload["error_message"] and "board unavailable" in payload["error_message"]
 
 
-async def test_discovery_skips_gmail_sources_in_2b(
+async def test_discovery_includes_gmail_sources_in_2c(
     client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    profile = await _profile(client, "Jeslin Elsa Shaiju", "Cybersecurity/VAPT", ["VAPT"])
+    profile = await _profile(client, "Jeslin Elsa Shaiju", "Cybersecurity/VAPT", ["VAPT", "Burp"])
     await client.post(
         "/api/v1/discovery/sources",
         json={
@@ -243,12 +243,31 @@ async def test_discovery_skips_gmail_sources_in_2b(
     )
     called = {"n": 0}
 
-    def _fake_fetch(src):  # noqa: ANN001
+    def _fake_fetch(src, db=None, profile_id=None):  # noqa: ANN001
         called["n"] += 1
-        return []
+        assert src.source_type == "gmail_alerts"
+        assert profile_id == profile["id"]
+        return [
+            DiscoveredJob(
+                source_job_id="gmail:msg1:abc",
+                canonical_url="https://www.linkedin.com/jobs/view/1",
+                company_name="SecureCo",
+                job_title="VAPT Engineer",
+                location="Remote",
+                work_mode="remote",
+                required_skills=["VAPT"],
+                job_description="VAPT Burp Suite assessments",
+                raw_payload={"gmail_message_id": "msg1"},
+            )
+        ]
 
     monkeypatch.setattr(discovery_service, "fetch_jobs_for_source", _fake_fetch)
+    await client.put(
+        f"/api/v1/profiles/{profile['id']}/search-config",
+        json={"keywords": ["VAPT"], "locations": ["Remote"], "work_modes": ["remote"], "min_match_score": 20},
+    )
     run = await client.post(f"/api/v1/profiles/{profile['id']}/discovery/run-now")
     assert run.status_code == 200
-    assert called["n"] == 0
-    assert run.json()["jobs_fetched"] == 0
+    assert called["n"] == 1
+    assert run.json()["jobs_fetched"] == 1
+    assert run.json()["jobs_new"] == 1

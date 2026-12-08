@@ -374,3 +374,30 @@ export function runDiscoveryNow(profileId: string): Promise<DiscoveryRunLog> {
 export function listDiscoveryLogs(profileId: string, limit = 50): Promise<DiscoveryRunLog[]> {
   return request<DiscoveryRunLog[]>(`/profiles/${profileId}/discovery/logs?limit=${limit}`);
 }
+
+export type GmailStatus = {
+  connected: boolean;
+  email: string | null;
+  scopes: string[];
+  expiry: string | null;
+  keyring_service: string;
+};
+
+export type GmailConnectResponse = {
+  authorization_url: string;
+  redirect_uri: string;
+  scopes: string[];
+  state: string;
+};
+
+export function getGmailStatus(profileId: string): Promise<GmailStatus> {
+  return request<GmailStatus>(`/profiles/${profileId}/gmail/status`);
+}
+
+export function connectGmail(profileId: string): Promise<GmailConnectResponse> {
+  return request<GmailConnectResponse>(`/profiles/${profileId}/gmail/connect`);
+}
+
+export function disconnectGmail(profileId: string): Promise<GmailStatus> {
+  return request<GmailStatus>(`/profiles/${profileId}/gmail/disconnect`, { method: "DELETE" });
+}

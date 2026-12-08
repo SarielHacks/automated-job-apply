@@ -28,14 +28,45 @@ MAX_IMPORT_PROCESSED_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MB inline payload safe
 # OS keyring identifiers for the Gemini API key (no secret values here).
 KEYRING_SERVICE_NAME = "job-assistant"
 KEYRING_GEMINI_USERNAME = "gemini-api-key"
+KEYRING_GMAIL_OAUTH_CLIENT_USERNAME = "gmail-oauth-client"
+KEYRING_GMAIL_TOKEN_USERNAME = "oauth-token"
 
-# Configurable model ID — override with GEMINI_MODEL_ID without touching business logic.
+# Configurable model ID — override with GEMINI_MODEL_ID without hardcoding in business logic.
 DEFAULT_GEMINI_MODEL_ID = "gemini-3.5-flash-lite"
+DEFAULT_GMAIL_OAUTH_SCOPES = (
+    "https://www.googleapis.com/auth/gmail.readonly",
+)
+DEFAULT_GMAIL_ALERT_QUERY = (
+    "newer_than:14d "
+    "(from:(linkedin.com OR naukri.com OR indeed.com OR jobs-listings@linkedin.com) "
+    "OR subject:(job alert OR new jobs OR jobs for you OR recommended jobs))"
+)
 
 
 def resolve_gemini_model_id() -> str:
     return os.environ.get("GEMINI_MODEL_ID", DEFAULT_GEMINI_MODEL_ID).strip() or DEFAULT_GEMINI_MODEL_ID
 
+
+def gmail_keyring_service_name(profile_id: str) -> str:
+    """Per-profile keyring service for Gmail OAuth tokens (never SQLite / .env)."""
+    return f"job-assistant-gmail-{profile_id}"
+
+
+def resolve_gmail_oauth_redirect_uri(profile_id: str) -> str:
+    """
+    OAuth redirect URI.
+
+    Prefer GMAIL_OAUTH_REDIRECT_URI (may include `{profile_id}`).
+    Default matches /api/v1/profiles/{profile_id}/gmail/callback.
+    """
+    override = os.environ.get("GMAIL_OAUTH_REDIRECT_URI", "").strip()
+    if override:
+        return override.replace("{profile_id}", profile_id)
+    return f"http://127.0.0.1:8000/api/v1/profiles/{profile_id}/gmail/callback"
+
+
+def resolve_gmail_alert_query() -> str:
+    return os.environ.get("GMAIL_ALERT_QUERY", DEFAULT_GMAIL_ALERT_QUERY).strip() or DEFAULT_GMAIL_ALERT_QUERY
 
 
 def resolve_database_path() -> Path:

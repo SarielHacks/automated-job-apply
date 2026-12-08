@@ -302,15 +302,21 @@ def job_matches_filters(
     return True
 
 
-def fetch_jobs_for_source(source: DiscoverySource) -> list[Any]:
-    """Dispatch to the appropriate board/portal connector (all via SSRF-safe HTTP)."""
+def fetch_jobs_for_source(
+    source: DiscoverySource,
+    *,
+    db: Session | None = None,
+    profile_id: str | None = None,
+) -> list[Any]:
+    """Dispatch to board/portal/Gmail connectors (HTTP via SSRF-safe helpers)."""
     from app.connectors.ashby import list_ashby_board_jobs
+    from app.connectors.gmail_alerts import list_gmail_alert_jobs
     from app.connectors.greenhouse import list_greenhouse_board_jobs
     from app.connectors.lever import list_lever_board_jobs
     from app.connectors.portal_feed import list_portal_feed_jobs
 
     identifier = (source.identifier or "").strip()
-    if not identifier:
+    if source.source_type != "gmail_alerts" and not identifier:
         raise DiscoveryServiceError(f"Discovery source '{source.name}' has an empty identifier.")
 
     if source.source_type == "greenhouse_board":
@@ -322,14 +328,18 @@ def fetch_jobs_for_source(source: DiscoverySource) -> list[Any]:
     if source.source_type == "portal_feed":
         return list_portal_feed_jobs(identifier)
     if source.source_type == "gmail_alerts":
-        # Milestone 2C — intentionally skipped in 2B.
-        return []
+        if db is None or not profile_id:
+            raise DiscoveryServiceError("Gmail alert discovery requires db and profile_id.")
+        # identifier is an optional custom Gmail search query.
+        return list_gmail_alert_jobs(db, profile_id, query=identifier or None)
     raise DiscoveryServiceError(f"Unsupported discovery source_type: {source.source_type}")
 
 
 def _import_source_type(discovery_source_type: str) -> str:
     if discovery_source_type == "portal_feed":
         return "portal"
+    if discovery_source_type == "gmail_alerts":
+        return "gmail"
     return "ats"
 
 
@@ -340,14 +350,22 @@ def _create_discovery_import_audit(
     source: DiscoverySource,
     discovered: Any,
 ) -> None:
+    from app.connectors.gmail_alerts import gmail_message_source_url
     from app.models.base import new_uuid, utcnow
     from app.models.job_import import JobImport
+
+    raw = getattr(discovered, "raw_payload", None) or {}
+    message_id = raw.get("gmail_message_id") if isinstance(raw, dict) else None
+    if source.source_type == "gmail_alerts" and message_id:
+        source_url = gmail_message_source_url(str(message_id))
+    else:
+        source_url = getattr(discovered, "canonical_url", None) or source.identifier
 
     job_import = JobImport(
         id=new_uuid(),
         job_id=job_id,
         source_type=_import_source_type(source.source_type),
-        source_url=getattr(discovered, "canonical_url", None) or source.identifier,
+        source_url=source_url,
         original_files_path=None,
         extraction_result={
             "discovery_source_id": source.id,
@@ -418,17 +436,13 @@ def run_discovery_for_profile(
     *,
     trigger_type: str = "manual",
 ) -> DiscoveryRunLog:
-    """Milestone 2B orchestrator: fetch boards/portals → filter → dedupe → evaluate."""
+    """Discovery orchestrator: ATS boards + portals + Gmail alerts → filter → dedupe → evaluate."""
     profile = _require_profile(db, profile_id)
     config = get_or_create_search_config(db, profile_id)
     filters = resolve_search_filters(profile, config)
     log = create_run_log(db, profile_id=profile_id, trigger_type=trigger_type, status="running")
 
-    sources = [
-        source
-        for source in list_sources(db, active_only=True)
-        if source.source_type != "gmail_alerts"
-    ]
+    sources = list(list_sources(db, active_only=True))
 
     jobs_fetched = 0
     jobs_new = 0
@@ -443,12 +457,12 @@ def run_discovery_for_profile(
             jobs_fetched=0,
             jobs_new=0,
             jobs_duplicate=0,
-            error_message="No active ATS/portal discovery sources configured.",
+            error_message="No active discovery sources configured.",
         )
 
     for source in sources:
         try:
-            discovered_jobs = fetch_jobs_for_source(source)
+            discovered_jobs = fetch_jobs_for_source(source, db=db, profile_id=profile_id)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{source.name}: {exc}")
             continue

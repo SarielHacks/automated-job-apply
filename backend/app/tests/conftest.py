@@ -28,6 +28,8 @@ os.environ["LOGS_DATA_DIR"] = str(_TEST_LOGS)
 os.environ["SCHEDULER_JOBSTORE_PATH"] = str(_TEST_SCHEDULER)
 os.environ["SCHEDULER_JOBSTORE"] = "memory"
 os.environ["DISABLE_SCHEDULER"] = "1"
+os.environ["GMAIL_TOKEN_MEMORY_STORE"] = "1"
+os.environ["GMAIL_OAUTH_STATE_SECRET"] = "test-gmail-oauth-state-secret"
 # Short Chromium path used when the project lives under deep OneDrive trees.
 _WINDOWS_BROWSERS = Path(r"C:\pw-browsers")
 if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and _WINDOWS_BROWSERS.exists():
